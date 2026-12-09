@@ -109,10 +109,12 @@ ignored.
   PayPal is still processing the capture, or can't be reached, Capture says so
   and the payment stays pending, so Capture can be pressed again. Capture takes
   the whole payment: PayPal captured it all at checkout.
-- **Canceling an order** with Spree's default (`refund_payments: false`) marks
-  a completed PayPal payment void in Spree while PayPal keeps the money. Refund
-  the payment in the dashboard before canceling the order, or refund it in
-  PayPal.
+- **Canceling an order** with Spree's default (`refund_payments: false`) keeps
+  the money at PayPal. Refund the payment in the dashboard before canceling the
+  order, or refund it in PayPal. From Spree 6.0.6 a canceled order's completed
+  PayPal payment stays completed, with any refund recorded against it
+  ([spree/spree#15248](https://github.com/spree/spree/pull/15248)); before
+  6.0.6 Spree marked it void, even while PayPal still held the money.
 - **Void** always fails. A PayPal payment holds captured money, so refund it
   instead. On Spree 6.0.2 and later the dashboard doesn't offer Void on a
   completed PayPal payment at all. One that PayPal is still processing can't be

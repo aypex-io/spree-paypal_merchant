@@ -178,10 +178,21 @@ RSpec.describe 'PayPal refunds and cancellation through Spree workflows' do
       )
     end
 
-    it 'voids the payment' do
-      payment.cancel!
+    # Before Spree 6.0.6 cancel! voided every payment it settled. From 6.0.6
+    # (spree/spree#15248) it asks cancel_voids?, which follows can_void?, so a
+    # captured PayPal payment stays completed with the refund recorded against it.
+    if Gem::Version.new(Spree.version) >= Gem::Version.new('6.0.6')
+      it 'keeps the payment completed, with the refund against it' do
+        payment.cancel!
 
-      expect(payment.reload).to be_void
+        expect(payment.reload).to have_attributes(status: 'completed', credit_allowed: 0)
+      end
+    else
+      it 'voids the payment' do
+        payment.cancel!
+
+        expect(payment.reload).to be_void
+      end
     end
 
     # handle_response writes a response's authorization over the response code.
