@@ -4,6 +4,12 @@
 
 ### Documentation
 
+- The README says what Spree 6.0.6 changes for canceling an order: a
+  completed PayPal payment now stays completed, with any refund recorded
+  against it, instead of being marked void
+  ([spree/spree#15248](https://github.com/spree/spree/pull/15248)). The gem
+  needed no change: `Gateway#can_void?` already returns false for a completed
+  payment. The cancel spec now covers both behaviours.
 - The README says what Spree 6.0.4 changes for PayPal's webhook. A
   `COMPLETED` event that arrives after the storefront's confirm call now places
   a cart that nothing else placed, and a failed settlement is retried (five
