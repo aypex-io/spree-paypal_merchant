@@ -24,6 +24,16 @@ RSpec.describe 'PayPal refunds and cancellation through Spree workflows' do
     Spree::Refund.where(payment_id: payment.id)
   end
 
+  # What a refund PayPal refused leaves: from Spree 6.1 the refund, failed and
+  # with PayPal's reason (spree/spree@62be2fd); before 6.1 nothing.
+  def expect_refused_refund(reason)
+    if Gem::Version.new(Spree.version) >= Gem::Version.new('6.1.0')
+      expect(refunds.map { |refund| [refund.status, refund.failure_reason] }).to match([['failed', reason]])
+    else
+      expect(refunds.count).to eq(0)
+    end
+  end
+
   let(:store) { create(:store) }
   let(:gateway) { create(:paypal_merchant_gateway, store: store) }
   let(:payments_api) { instance_double(PaypalServerSdk::PaymentsController, refund_captured_payment: paypal_refund) }
@@ -91,10 +101,16 @@ RSpec.describe 'PayPal refunds and cancellation through Spree workflows' do
         expect(result.error.to_s).to include('The capture is fully refunded')
       end
 
-      it 'does not record a refund' do
+      it 'records no refund, or from Spree 6.1 keeps it as failed with PayPal\'s reason' do
         result
 
-        expect(refunds.count).to eq(0)
+        expect_refused_refund(/The capture is fully refunded/)
+      end
+
+      it 'leaves the whole payment refundable' do
+        result
+
+        expect(payment.reload.credit_allowed).to eq(total)
       end
 
       it 'does not claim PayPal did not answer' do
@@ -132,10 +148,10 @@ RSpec.describe 'PayPal refunds and cancellation through Spree workflows' do
         expect(result.error.to_s).to eq('PayPal did not issue the refund (status FAILED).')
       end
 
-      it 'does not record a refund' do
+      it 'records no refund, or from Spree 6.1 keeps it as failed with the status' do
         result
 
-        expect(refunds.count).to eq(0)
+        expect_refused_refund('PayPal did not issue the refund (status FAILED).')
       end
 
       it 'leaves the whole payment refundable' do

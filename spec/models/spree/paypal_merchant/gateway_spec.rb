@@ -775,26 +775,27 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
     end
 
     # Not knowing whether PayPal acted is the one way an admin retry can
-    # refund twice, so the message says to check PayPal first.
+    # refund twice, so the message says to check PayPal first. The raise is
+    # ambiguous, so Spree 6.1 does not keep the refund as one PayPal refused.
     shared_examples 'a refund PayPal did not confirm' do
-      it 'fails' do
-        expect(gateway.credit(money, nil, 'ORDER-1', options)).not_to be_success
+      def credit
+        gateway.credit(money, nil, 'ORDER-1', options)
+      end
+
+      it 'raises an ambiguous gateway error' do
+        expect { credit }.to raise_error(Spree::Core::AmbiguousGatewayError)
       end
 
       it 'says PayPal did not confirm the refund' do
-        expect(gateway.credit(money, nil, 'ORDER-1', options).message).to match(/PayPal did not confirm the refund/)
+        expect { credit }.to raise_error(/PayPal did not confirm the refund/)
       end
 
       it 'tells the merchant to check PayPal before retrying' do
-        expect(gateway.credit(money, nil, 'ORDER-1', options).message).to match(/check .*PayPal before (retrying|trying again)/i)
-      end
-
-      it 'returns the failure rather than raising' do
-        expect { gateway.credit(money, nil, 'ORDER-1', options) }.not_to raise_error
+        expect { credit }.to raise_error(/check .*PayPal before (retrying|trying again)/i)
       end
 
       it 'asks PayPal once' do
-        gateway.credit(money, nil, 'ORDER-1', options)
+        expect { credit }.to raise_error(Spree::Core::AmbiguousGatewayError)
 
         expect(payments_api).to have_received(:refund_captured_payment).once
       end
@@ -833,7 +834,7 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
       it_behaves_like 'a refund PayPal did not confirm'
 
       it 'says PayPal sent an answer that could not be read' do
-        expect(gateway.credit(money, nil, 'ORDER-1', options).message).to include('PayPal sent an answer that could not be read')
+        expect { gateway.credit(money, nil, 'ORDER-1', options) }.to raise_error(/PayPal sent an answer that could not be read/)
       end
     end
 
@@ -1107,7 +1108,9 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
 
     # Spree's capture workflow claims the payment (processing) before it asks
     # the gateway, and has no undo for a raise. Each raise puts the payment
-    # back to pending, so Capture can be pressed again.
+    # back to pending, so Capture can be pressed again. The raise is
+    # ambiguous: from Spree 6.1, any other GatewayError makes Spree fail the
+    # payment it still holds as processing.
     context "when Spree has claimed one of the gateway's own payments" do
       let(:order) { create(:completed_order_with_totals, store: store) }
       let(:status) { 'processing' }
@@ -1130,8 +1133,8 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
         context "when #{situation}" do
           before { instance_exec(&arrange) }
 
-          it 'raises and puts the payment back to pending' do
-            expect { capture }.to raise_error(Spree::Core::GatewayError)
+          it 'raises an ambiguous error and puts the payment back to pending' do
+            expect { capture }.to raise_error(Spree::Core::AmbiguousGatewayError)
 
             expect(payment.reload).to be_pending
           end
