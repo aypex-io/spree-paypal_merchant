@@ -297,8 +297,10 @@ log at `info` leaves them out. To see them, set the log level to `debug`.
   can't be completed, instead of leaving the money captured
   ([spree/spree#15435](https://github.com/spree/spree/pull/15435)). A PayPal
   payment is refunded through this gem with the reason "Payment Not Applied",
-  and the buyer can pay again. A refund PayPal doesn't confirm leaves the
-  payment as it was, for staff to check in PayPal.
+  and the buyer can pay again. If PayPal doesn't confirm that refund (a server
+  error or a timeout), nothing is recorded and the webhook job tries the return
+  again, up to five times, then reports the error. The retry is for the whole
+  capture, so if the first refund went through, PayPal refuses the second.
 
 ## Developing
 

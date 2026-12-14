@@ -611,8 +611,15 @@ module Spree
       # SDK's error has a nil message when PayPal's body carries none; with no
       # description either, the HTTP status is all there is.
       def paypal_error_text(error)
-        text = [error.message, *paypal_issue_descriptions(error)].map(&:to_s).compact_blank.uniq.join(' ')
+        text = [paypal_message(error), *paypal_issue_descriptions(error)].map(&:to_s).compact_blank.uniq.join(' ')
         text.presence || "HTTP #{error.response_code}"
+      end
+
+      # PayPal's own message. The SDK's error classes read it from PayPal's
+      # answer; a bare APIException has none, and its #message is its #to_s,
+      # "<APIException status_code: …>", which is no reason to show staff.
+      def paypal_message(error)
+        error.message unless error.class.instance_method(:message).owner == Exception
       end
 
       def paypal_issue_descriptions(error)

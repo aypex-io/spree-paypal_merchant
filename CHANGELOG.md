@@ -38,6 +38,12 @@
   anything else, such as an amount no longer due or express details Spree
   refuses, records no payment: nothing was declined and no money moved. On
   Spree 6.0 a failed session still records nothing.
+- A PayPal error that carries no message of PayPal's own now reads
+  `HTTP <status>` in a refusal, not the SDK's `<APIException status_code: …>`
+  string, which Spree 6.1 would show staff as the reason.
+- Development: the Gemfile requires `rspec-rails >= 7`. `spree_dev_tools`
+  leaves it unpinned, and since webmock 5.0 brought in diff-lcs 2.x a fresh
+  resolve fell back to rspec-rails 1.3.4, which cannot run the suite.
 
 ### Documentation
 

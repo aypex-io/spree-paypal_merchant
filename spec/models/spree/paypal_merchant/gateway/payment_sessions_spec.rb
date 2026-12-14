@@ -790,7 +790,7 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       it 'keeps the refusal as a declined payment from Spree 6.1' do
         expect { complete }.to raise_error(Spree::Core::GatewayError)
 
-        expect_declined_attempt(failure_kind: 'declined', reason: [{ 'message' => a_string_including('422') }])
+        expect_declined_attempt(failure_kind: 'declined', reason: [{ 'message' => 'HTTP 422' }])
       end
     end
 
