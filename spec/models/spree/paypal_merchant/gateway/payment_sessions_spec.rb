@@ -888,6 +888,164 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       end
     end
 
+    # The card form is filled in below the address, so a buyer can correct the
+    # address after PayPal's order was made with the old one.
+    context 'when a card order holds a delivery address' do
+      let(:cart) { create(:cart_ready_for_delivery, customer: customer) }
+      let(:store) { cart.store }
+      let(:name_path) { "/purchase_units/@reference_id=='default'/shipping/name" }
+      let(:address_path) { "/purchase_units/@reference_id=='default'/shipping/address" }
+      let(:payment_source) { { 'card' => { 'last_digits' => '8881' } } }
+      let(:patch_requests) { [] }
+      # PayPal gives an address back as it was sent, without the empty fields.
+      let(:address_at_paypal) { address_now.compact_blank }
+      let(:name_at_paypal) { cart.ship_address.full_name }
+      let(:approved_order) do
+        {
+          'id' => payment_session.external_id,
+          'status' => 'APPROVED',
+          'payment_source' => payment_source,
+          'purchase_units' => [{
+            'amount' => { 'currency_code' => 'USD', 'value' => format('%.2f', cart.total) },
+            'shipping' => { 'name' => { 'full_name' => name_at_paypal }, 'address' => address_at_paypal }
+          }]
+        }
+      end
+
+      before { allow(orders_api).to receive(:patch_order) { |request| patch_requests << request } }
+
+      def address_now
+        address = cart.ship_address
+        {
+          'address_line_1' => address.address1, 'address_line_2' => address.address2.to_s,
+          'admin_area_2' => address.city, 'admin_area_1' => address.state_code.to_s,
+          'postal_code' => address.postal_code, 'country_code' => address.country_code
+        }
+      end
+
+      def sent_operations
+        patch_requests.sole['body'].map { |patch| [patch.op, patch.path, patch.value] }
+      end
+
+      it 'asks PayPal for no change when the address is the one it has' do
+        complete
+
+        expect(patch_requests).to be_empty
+      end
+
+      context 'when the street was corrected' do
+        let(:address_at_paypal) { address_now.compact_blank.merge('address_line_1' => '1 Old Street') }
+
+        it "gives PayPal's order the cart's address" do
+          complete
+
+          expect([patch_requests.sole['id'], sent_operations]).to eq([payment_session.external_id, [['add', address_path, address_now]]])
+        end
+
+        it 'changes the address before it captures' do
+          complete
+
+          expect(orders_api).to have_received(:patch_order).ordered
+          expect(orders_api).to have_received(:capture_order).ordered
+        end
+
+        it 'completes the session' do
+          complete
+
+          expect(payment_session.reload).to be_completed
+        end
+      end
+
+      # PayPal merges an address into the one it has: a field left out keeps
+      # its old value.
+      context 'when the second address line was removed' do
+        let(:address_at_paypal) { address_now.merge('address_line_2' => 'Flat 2') }
+
+        before { cart.ship_address.update!(address2: nil) }
+
+        it 'sends the line empty, so PayPal clears it' do
+          complete
+
+          expect(sent_operations.sole.last).to include('address_line_2' => '')
+        end
+      end
+
+      context 'when only the name was corrected' do
+        let(:name_at_paypal) { 'Someone Else' }
+
+        it 'changes the name alone' do
+          complete
+
+          expect(sent_operations).to eq([['add', name_path, { 'full_name' => cart.ship_address.full_name }]])
+        end
+      end
+
+      # The order made for the earlier amount is never captured.
+      context 'when the amount due changed too' do
+        let(:address_at_paypal) { address_now.compact_blank.merge('address_line_1' => '1 Old Street') }
+
+        before { approved_order['purchase_units'][0]['amount']['value'] = format('%.2f', cart.total + 20) }
+
+        it 'refuses without changing the address' do
+          expect { complete }.to raise_error(Spree::Core::GatewayError, /does not match the amount due/)
+
+          expect(patch_requests).to be_empty
+        end
+      end
+
+      # The address is a record: it never stops a payment.
+      {
+        'refuses the address' => -> { paypal_issue_error(422, 'INVALID_PARAMETER_VALUE') },
+        'answers with a server error' => -> { paypal_api_error(503) },
+        'sends an answer that cannot be read' => -> { unreadable_paypal_answer },
+        'does not answer' => -> { Faraday::TimeoutError.new }
+      }.each do |outcome, error|
+        context "when PayPal #{outcome}" do
+          let(:address_at_paypal) { address_now.compact_blank.merge('address_line_1' => '1 Old Street') }
+
+          before do
+            allow(orders_api).to receive(:patch_order).and_raise(instance_exec(&error))
+            allow(Rails.logger).to receive(:warn)
+          end
+
+          it 'takes the payment' do
+            complete
+
+            expect([payment_session.reload.status, payments_on_cart.sole.completed?]).to eq(['completed', true])
+          end
+
+          it 'logs a warning without the address' do
+            complete
+
+            expect(Rails.logger).to have_received(:warn)
+              .with(a_string_including(payment_session.external_id).and(satisfy { |line| line.exclude?(cart.ship_address.address1) }))
+          end
+        end
+      end
+
+      # The buyer approved that address in PayPal's own window.
+      context 'when the buyer paid with a PayPal wallet' do
+        let(:payment_source) { { 'paypal' => { 'email_address' => 'buyer@example.com' } } }
+        let(:address_at_paypal) { address_now.compact_blank.merge('address_line_1' => '1 Old Street') }
+
+        it 'leaves the address alone' do
+          complete
+
+          expect(patch_requests).to be_empty
+        end
+      end
+
+      context "when PayPal's order has no delivery address" do
+        before { approved_order['purchase_units'][0].delete('shipping') }
+
+        it 'adds none' do
+          complete
+
+          expect(patch_requests).to be_empty
+        end
+      end
+    end
+
     context 'when PayPal refuses the capture' do
       before { allow(orders_api).to receive(:capture_order).and_raise(paypal_api_error(422)) }
 

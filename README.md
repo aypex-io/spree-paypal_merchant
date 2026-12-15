@@ -22,7 +22,12 @@ releases, on the `5-2-stable` branch.
 - Checkout goes through Spree's **Store API v3 payment sessions**
   (`POST /api/v3/store/carts/:id/payment_sessions` → complete).
 - The storefront owns the address. The gem pins it with
-  `SET_PROVIDED_ADDRESS` so PayPal does not re-collect it.
+  `SET_PROVIDED_ADDRESS` so PayPal does not re-collect it. A name or address
+  the buyer corrects after the card form opened is sent to PayPal just before
+  the capture, so the storefront needs no new session for it. If PayPal doesn't
+  take the change, the gem logs a warning and takes the payment. This covers
+  card payments: a PayPal wallet order keeps the address the buyer approved in
+  PayPal, so create a new session when the address changes before that.
 - The payment session's `external_data.client_id` is the client id to load
   PayPal's JS SDK with. It comes from the payment method, so the SDK always
   belongs to the same PayPal app (sandbox or live) as the order, and one
