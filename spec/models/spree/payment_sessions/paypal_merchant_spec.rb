@@ -210,6 +210,42 @@ RSpec.describe Spree::PaymentSessions::PaypalMerchant do
     end
   end
 
+  describe '#store_paypal_order!' do
+    let(:external_data) { created_data }
+
+    def captured_order(value, currency: cart.currency)
+      captured_data.tap do |data|
+        data['purchase_units'][0]['payments']['captures'][0]['amount'] = { 'currency_code' => currency, 'value' => value }
+      end
+    end
+
+    # From Spree 6.1 settlement refunds a payment whose session asks for more
+    # than the cart still owes, so the session must say what PayPal took.
+    it 'takes the amount PayPal captured as the session amount' do
+      session.update!(amount: cart.total + 5)
+
+      session.store_paypal_order!(captured_order(format('%.2f', cart.total)))
+
+      expect(session.reload.amount).to eq(cart.total)
+    end
+
+    it 'keeps the session amount when the capture is in another currency' do
+      session.update!(amount: cart.total + 5)
+
+      session.store_paypal_order!(captured_order('1.00', currency: 'JPY'))
+
+      expect(session.reload.amount).to eq(cart.total + 5)
+    end
+
+    it 'keeps the session amount when the order holds no capture' do
+      session.update!(amount: cart.total + 5)
+
+      session.store_paypal_order!(created_data)
+
+      expect(session.reload.amount).to eq(cart.total + 5)
+    end
+  end
+
   describe '#settle_payment!' do
     it 'creates one payment on the cart' do
       payment = session.settle_payment!(captured: true)

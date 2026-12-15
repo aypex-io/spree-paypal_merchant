@@ -109,11 +109,23 @@ module Spree
     # storefront (+client_token+, +enable_apple_pay+, +enable_card_fields+,
     # +express+) stay, because the session can still be open when it is stored.
     #
+    # When the order holds a capture in the session's currency, the session's
+    # amount becomes the amount PayPal captured, which is what its payment
+    # records ({#apply_settlement_metadata}). The two differ only for a session
+    # whose amount changed before the gem refused such changes. From Spree 6.1
+    # settlement checks the session's amount against what its cart still owes
+    # and refunds a payment it does not apply to (spree/spree#15435), so a
+    # stale, larger amount would have PayPal's correct capture refunded.
+    #
     # @param paypal_order [Hash] a PayPal order as JSON
     # @return [void]
     #
     def store_paypal_order!(paypal_order)
-      update!(external_data: (external_data || {}).merge(paypal_order))
+      attributes = { external_data: (external_data || {}).merge(paypal_order) }
+      captured = captured_in_session_currency(paypal_order)
+      attributes[:amount] = captured if captured
+
+      update!(attributes)
     end
 
     ##
@@ -194,6 +206,15 @@ module Spree
     end
 
     private
+
+    # The amount of the order's capture, when it is in the session's currency.
+    def captured_in_session_currency(paypal_order)
+      amount = self.class.paypal_capture_in(paypal_order)&.dig('amount')
+      return if amount.blank? || amount['value'].blank?
+      return unless amount['currency_code'].to_s.casecmp?(currency.to_s)
+
+      amount['value'].to_d
+    end
 
     def settle_without_source(reason)
       Rails.logger.warn("[spree-paypal_merchant] #{reason}; settling payment session #{id} without a source")

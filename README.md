@@ -109,6 +109,12 @@ ignored.
   PayPal is still processing the capture, or can't be reached, Capture says so
   and the payment stays pending, so Capture can be pressed again. Capture takes
   the whole payment: PayPal captured it all at checkout.
+- **Failed payments** (Spree 6.1 and later). A capture PayPal declines at
+  checkout is kept on the cart as a failed payment, with PayPal's reason and
+  issue code, so Spree's failed payments report counts it. A session that
+  fails for another reason (the amount due changed, or Spree refused the
+  express checkout details) leaves no payment. Before 6.1 no failed payment is
+  recorded.
 - **Canceling an order** with Spree's default (`refund_payments: false`) keeps
   the money at PayPal. Refund the payment in the dashboard before canceling the
   order, or refund it in PayPal. From Spree 6.0.6 a canceled order's completed
@@ -287,6 +293,14 @@ log at `info` leaves them out. To see them, set the log level to `debug`.
   A lasting one, such as stock, keeps failing until the retries run out, and a
   late retry can place the cart once the cause is gone. Either way, the
   storefront's confirm call settles the payment instead.
+- **From Spree 6.1** Spree returns a payment its cart doesn't owe, or whose cart
+  can't be completed, instead of leaving the money captured
+  ([spree/spree#15435](https://github.com/spree/spree/pull/15435)). A PayPal
+  payment is refunded through this gem with the reason "Payment Not Applied",
+  and the buyer can pay again. If PayPal doesn't confirm that refund (a server
+  error or a timeout), nothing is recorded and the webhook job tries the return
+  again, up to five times, then reports the error. The retry is for the whole
+  capture, so if the first refund went through, PayPal refuses the second.
 
 ## Developing
 

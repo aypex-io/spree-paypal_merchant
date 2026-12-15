@@ -54,6 +54,24 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
     Spree::Payment.where(cart: cart)
   end
 
+  # From Spree 6.1, failing a session keeps a declined attempt as a failed
+  # payment (spree/spree@5411f07).
+  def spree_records_declines?
+    Gem::Version.new(Spree.version) >= Gem::Version.new('6.1.0')
+  end
+
+  # What a declined session leaves on the cart: from 6.1 one failed payment
+  # carrying PayPal's reason, before 6.1 none.
+  def expect_declined_attempt(**attributes)
+    if spree_records_declines?
+      payment = payments_on_cart.sole
+      reason = payment.metadata[Spree::Payment::GATEWAY_PROCESSING_ERRORS_METADATA_KEY]
+      expect([payment.status, payment.failure_kind, reason]).to match(['failed', *attributes.values_at(:failure_kind, :reason)])
+    else
+      expect(payments_on_cart).to be_empty
+    end
+  end
+
   let(:store) { create(:store) }
   let(:gateway) { create(:paypal_merchant_gateway, store: store) }
   let(:customer) { create(:user) }
@@ -674,10 +692,14 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
           expect(payment_session.reload).to be_failed
         end
 
-        it 'creates no payment' do
+        it 'keeps the decline as a failed payment from Spree 6.1, naming the capture' do
           complete
 
-          expect(payments_on_cart).to be_empty
+          expect_declined_attempt(
+            failure_kind: 'declined',
+            reason: [{ 'message' => "PayPal did not take this payment (capture #{capture_status}).", 'code' => capture_status }]
+          )
+          expect(payments_on_cart.pluck(:response_code)).to eq(spree_records_declines? ? [payment_session.reload.paypal_capture_id] : [])
         end
       end
     end
@@ -731,6 +753,13 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         expect(orders_api).not_to have_received(:capture_order)
         expect(payment_session.reload.status).to eq('failed')
       end
+
+      # Nobody declined anything, and no money moved.
+      it 'records no failed payment' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect(payments_on_cart).to be_empty
+      end
     end
 
     context 'when the PayPal order amount matches the amount due' do
@@ -757,6 +786,12 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
 
         expect(payment_session.reload.status).to eq('failed')
       end
+
+      it 'keeps the refusal as a declined payment from Spree 6.1' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect_declined_attempt(failure_kind: 'declined', reason: [{ 'message' => 'HTTP 422' }])
+      end
     end
 
     context "when PayPal declines the buyer's funding source" do
@@ -768,10 +803,20 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         expect(payment_session.reload).to be_failed
       end
 
-      it 'creates no payment' do
+      it "keeps the decline as a failed payment from Spree 6.1, with PayPal's issue" do
         expect { complete }.to raise_error(Spree::Core::GatewayError)
 
-        expect(payments_on_cart).to be_empty
+        expect_declined_attempt(failure_kind: 'declined', reason: [hash_including('code' => 'INSTRUMENT_DECLINED')])
+      end
+    end
+
+    context 'when PayPal wants the buyer to act before it captures' do
+      before { allow(orders_api).to receive(:capture_order).and_raise(paypal_issue_error(422, 'PAYER_ACTION_REQUIRED')) }
+
+      it 'keeps the attempt as a failed payment from Spree 6.1, as action required' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect_declined_attempt(failure_kind: 'action_required', reason: [hash_including('code' => 'PAYER_ACTION_REQUIRED')])
       end
     end
 
@@ -790,10 +835,10 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       context "when the capture is answered with #{status_code}" do
         before { allow(orders_api).to receive(:capture_order).and_raise(paypal_api_error(status_code)) }
 
-        it 'raises a gateway error and leaves the session pending' do
+        it 'raises a gateway error and leaves the session pending, with no failed payment' do
           expect { complete }.to raise_error(Spree::Core::GatewayError)
 
-          expect(payment_session.reload).to be_pending
+          expect([payment_session.reload.status, payments_on_cart.count]).to eq(['pending', 0])
         end
       end
     end
@@ -1048,6 +1093,15 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
 
         expect(orders_api).not_to have_received(:capture_order)
         expect(payment_session.reload.status).to eq('failed')
+      end
+
+      # PayPal declined nothing, and no money moved.
+      it 'records no failed payment when the details cannot be written' do
+        approved_order['purchase_units'][0]['shipping']['options'][1]['id'] = 'dm_withdrawn'
+
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect(payments_on_cart).to be_empty
       end
 
       context 'when a 503 hid a capture that went through' do

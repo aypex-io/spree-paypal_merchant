@@ -355,18 +355,27 @@ module Spree
       # back to pending. Capture can then be pressed again, and PayPal's
       # COMPLETED event still completes it.
       #
+      # Every raise is a Spree::Core::AmbiguousGatewayError. From Spree 6.1,
+      # Spree fails the payment it still holds as processing when a capture
+      # raises any other GatewayError, which would undo the return to pending:
+      # a payment PayPal may still complete, or has captured, would read as
+      # failed. None of these raises is a refusal. An ambiguous error is what
+      # tells Spree to leave the payment alone.
+      #
       # @param money [Spree::Money] the amount to capture
       # @param response_code [String] the PayPal order id
       # @param options [Hash] Spree's gateway options for the payment
       # @return [Spree::PaymentResponse]
-      # @raise [Spree::Core::GatewayError] unless PayPal's capture is
+      # @raise [Spree::Core::AmbiguousGatewayError] unless PayPal's capture is
       #   COMPLETED for the amount, DECLINED or FAILED
       #
       def capture(money, response_code, options = {})
         paypal_capture_outcome(money, response_code)
-      rescue Spree::Core::GatewayError
+      rescue Spree::Core::GatewayError => e
         return_to_pending(options)
-        raise
+        raise e if e.is_a?(Spree::Core::AmbiguousGatewayError)
+
+        raise Spree::Core::AmbiguousGatewayError, e.message
       end
 
       ##
@@ -413,15 +422,21 @@ module Spree
       # Refund a captured PayPal payment.
       #
       # A refusal, or an accepted request whose refund is FAILED or CANCELLED,
-      # fails with PayPal's reason. A refund PayPal never confirmed,
-      # because it answered with a server error or the request timed out,
-      # fails with a message to check PayPal first: PayPal may have issued it,
-      # and issuing it again would pay the buyer twice.
+      # fails with PayPal's reason. It returns a failure rather than raising:
+      # Spree::Refund raises a GatewayError with the failure's message, which
+      # the refund workflow reports. From Spree 6.1 the workflow keeps that
+      # refund as failed, with the reason; before 6.1 it discards it.
       #
-      # It returns a failure rather than raising. Spree::Refund raises a
-      # GatewayError with the failure's message, which the refund workflow
-      # reports and uses to discard the unrecorded refund; a
-      # Spree::PaymentConnectionError would be replaced by a generic message.
+      # A refund PayPal never confirmed, because it answered with a server
+      # error or the request timed out, raises a
+      # Spree::Core::AmbiguousGatewayError with a message to check PayPal
+      # first: PayPal may have issued it, and issuing it again would pay the
+      # buyer twice. A failure would read, from Spree 6.1, as a refund PayPal
+      # refused (a failed refund and a +refund.failed+ event); the ambiguous
+      # error makes the workflow discard the unrecorded refund instead, as
+      # every 6.0 release does. Its message reaches the workflow's result
+      # unchanged, where a Spree::PaymentConnectionError would be replaced by
+      # a generic one.
       #
       # @param money [Spree::Money] the amount to refund
       # @param _source [Object]
@@ -429,6 +444,8 @@ module Spree
       #   taken on 5.x; otherwise the capture id is on the payment's metadata
       # @param options [Hash] +:originator+ is the Spree::Refund
       # @return [Spree::PaymentResponse]
+      # @raise [Spree::Core::AmbiguousGatewayError] when PayPal did not
+      #   confirm the refund
       #
       def credit(money, _source, response_code, options = {})
         response = client.payments.refund_captured_payment(
@@ -594,8 +611,15 @@ module Spree
       # SDK's error has a nil message when PayPal's body carries none; with no
       # description either, the HTTP status is all there is.
       def paypal_error_text(error)
-        text = [error.message, *paypal_issue_descriptions(error)].map(&:to_s).compact_blank.uniq.join(' ')
+        text = [paypal_message(error), *paypal_issue_descriptions(error)].map(&:to_s).compact_blank.uniq.join(' ')
         text.presence || "HTTP #{error.response_code}"
+      end
+
+      # PayPal's own message. The SDK's error classes read it from PayPal's
+      # answer; a bare APIException has none, and its #message is its #to_s,
+      # "<APIException status_code: …>", which is no reason to show staff.
+      def paypal_message(error)
+        error.message unless error.class.instance_method(:message).owner == Exception
       end
 
       def paypal_issue_descriptions(error)
@@ -615,8 +639,9 @@ module Spree
       end
 
       def unconfirmed_refund(reason)
-        failure("PayPal did not confirm the refund (#{reason}), so it may still have been issued. " \
-                'Check the payment in PayPal before retrying.')
+        raise Spree::Core::AmbiguousGatewayError,
+              "PayPal did not confirm the refund (#{reason}), so it may still have been issued. " \
+              'Check the payment in PayPal before retrying.'
       end
 
       def success(authorization, response)

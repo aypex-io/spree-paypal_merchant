@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+### Fixed
+
+- Spree 6.1: Capture in the dashboard no longer marks a pending PayPal
+  payment failed. From 6.1, Spree fails the payment when a capture raises a
+  `GatewayError` ([spree/spree@68e96fa](https://github.com/spree/spree/commit/68e96faa139a18b8b061d4671a40224583bcec26)),
+  which undid the gem's return to pending. So a capture PayPal was still
+  processing, could not be read, or had taken for another amount left a
+  payment PayPal may still complete, or had captured, reading failed.
+  `Gateway#capture` now raises `Spree::Core::AmbiguousGatewayError`, which
+  Spree leaves alone. Nothing changes on Spree 6.0.
+- Spree 6.1: a refund PayPal never confirmed (a server error, a timeout, an
+  answer that can't be read) is no longer recorded as a refund PayPal
+  refused. From 6.1 Spree keeps a refused refund as failed and publishes
+  `refund.failed` ([spree/spree@62be2fd](https://github.com/spree/spree/commit/62be2fd1d9a709b5f8fe51c2be9646f5955c621d)),
+  but PayPal may have issued this one. `Gateway#credit` now raises
+  `Spree::Core::AmbiguousGatewayError` with the same "check PayPal before
+  retrying" message, so the refund workflow discards the unrecorded refund
+  as on 6.0. A refund PayPal refused is still a failure, which 6.1 keeps as
+  a failed refund with PayPal's reason.
+- Spree 6.1: storing a captured PayPal order sets the session's amount to
+  the amount PayPal captured, which its payment already records. From 6.1
+  settlement refunds a payment whose session asks for more than its cart
+  still owes ([spree/spree#15435](https://github.com/spree/spree/pull/15435)),
+  so a session whose amount changed before the gem refused such changes
+  would have had PayPal's correct capture refunded.
+
+### Changed
+
+- Spree 6.1: a capture PayPal declines is kept as a failed payment, with
+  PayPal's reason, its issue code, and a failure kind
+  (`declined`, `action_required` or `provider_account_error`), so Spree's
+  failed payments report counts it. A capture inside the PayPal order reported
+  `DECLINED` or `FAILED` also records its capture id. A session failed for
+  anything else, such as an amount no longer due or express details Spree
+  refuses, records no payment: nothing was declined and no money moved. On
+  Spree 6.0 a failed session still records nothing.
+- A PayPal error that carries no message of PayPal's own now reads
+  `HTTP <status>` in a refusal, not the SDK's `<APIException status_code: …>`
+  string, which Spree 6.1 would show staff as the reason.
+- Development: the Gemfile requires `rspec-rails >= 7`. `spree_dev_tools`
+  leaves it unpinned, and since webmock 5.0 brought in diff-lcs 2.x a fresh
+  resolve fell back to rspec-rails 1.3.4, which cannot run the suite.
+
 ### Documentation
 
 - The README says what Spree 6.0.6 changes for canceling an order: a

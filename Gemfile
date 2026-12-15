@@ -31,4 +31,8 @@ end
 # is too late to hook in.
 group :test do
   gem 'rails-controller-testing'
+  # spree_dev_tools leaves rspec-rails unpinned. Since webmock 5.0 depends on
+  # diff-lcs (< 3), Bundler picks diff-lcs 2.x, outside rspec 3's range, and
+  # falls back to rspec-rails 1.3.4, which cannot load rspec/expectations.
+  gem 'rspec-rails', '>= 7'
 end

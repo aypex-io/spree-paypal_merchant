@@ -73,6 +73,22 @@ module Spree
         EXPRESS_OPTIONS_PATH = "/purchase_units/@reference_id=='default'/shipping/options"
 
         ##
+        # Why PayPal refused a capture, as Spree 6.1 sorts failed payments
+        # ({Spree::PaymentResponse::FAILURE_KINDS}), by PayPal's issue code.
+        # An issue not listed is recorded as +declined+.
+        #
+        PAYPAL_FAILURE_KINDS = {
+          'INSTRUMENT_DECLINED' => :declined,
+          'TRANSACTION_REFUSED' => :declined,
+          'PAYER_CANNOT_PAY' => :declined,
+          'PAYER_ACTION_REQUIRED' => :action_required,
+          'PAYEE_ACCOUNT_RESTRICTED' => :provider_account_error,
+          'PAYEE_ACCOUNT_LOCKED_OR_CLOSED' => :provider_account_error,
+          'PAYEE_ACCOUNT_INVALID' => :provider_account_error,
+          'PAYEE_NOT_ENABLED_FOR_CARD_PROCESSING' => :provider_account_error
+        }.freeze
+
+        ##
         # @return [TrueClass, FalseClass]
         #
         def session_required?
@@ -222,7 +238,9 @@ module Spree
         # has a capture is settled as it is, with nothing written.
         #
         # Only a refusal fails the session: PayPal's, a changed amount, or
-        # express details that cannot be written. When the outcome is unknown
+        # express details that cannot be written. From Spree 6.1, PayPal's
+        # refusal is also kept as a failed payment with PayPal's reason; the
+        # others record none ({#fail_session}). When the outcome is unknown
         # (no answer, a server error, an answer that cannot be read, a rate
         # limit), PayPal may have captured anyway, so the session stays
         # pending: a retry reads the order first and settles a capture that
@@ -251,12 +269,13 @@ module Spree
           case payment_session.paypal_capture_status
           when 'COMPLETED' then settle_session!(payment_session, captured: true)
           when 'PENDING' then settle_session!(payment_session, captured: false)
-          else payment_session.fail if payment_session.can_fail?
+          when 'DECLINED', 'FAILED' then fail_session(payment_session, decline: capture_decline(payment_session))
+          else fail_session(payment_session)
           end
 
           payment_session
         rescue PaypalServerSdk::APIException => e
-          payment_session.fail if paypal_refusal?(e) && payment_session.can_fail?
+          fail_session(payment_session, decline: api_decline(e)) if paypal_refusal?(e)
           raise Spree::Core::GatewayError, "PayPal API error: #{paypal_error_text(e)}"
         rescue *UNKNOWN_OUTCOME_ERRORS => e
           raise Spree::Core::GatewayError, unknown_outcome_message(e)
@@ -592,7 +611,7 @@ module Spree
           ApplyExpressDetails.new(owner: payment_session.owner, paypal_order: paypal_order).call
           payment_session.owner.reload
         rescue StandardError
-          payment_session.fail if payment_session.can_fail?
+          fail_session(payment_session)
           raise
         end
 
@@ -611,9 +630,71 @@ module Spree
           due = payment_session.owner.total_minus_store_credits
           return if value.to_d == due.to_d
 
-          payment_session.fail if payment_session.can_fail?
+          fail_session(payment_session)
           raise Spree::Core::GatewayError,
                 "PayPal order amount #{value} does not match the amount due #{due}"
+        end
+
+        ##
+        # Fails the session, if it still can fail.
+        #
+        # From Spree 6.1, failing a session also keeps the attempt as a failed
+        # payment, which the failed payments report counts. That is right for
+        # a decline, so one is passed with PayPal's reason. A session failed
+        # for anything else (express details Spree refuses, an amount no
+        # longer due, a PayPal order with no capture) took no money and was
+        # declined by nobody, so it records no payment. Before 6.1 the session
+        # is only failed.
+        #
+        # @param payment_session [Spree::PaymentSessions::PaypalMerchant]
+        # @param decline [Hash, NilClass] for a decline: +failure_kind+,
+        #   +reason+, +reason_code+ and +reference+, as
+        #   {Spree::PaymentSession#fail} takes them from 6.1
+        #
+        def fail_session(payment_session, decline: nil)
+          return unless payment_session.can_fail?
+          return payment_session.fail unless session_fail_records_attempt?
+
+          if decline
+            payment_session.fail(**decline)
+          else
+            payment_session.fail(record_attempt: false)
+          end
+        end
+
+        # Whether this Spree's PaymentSession#fail keeps the attempt as a
+        # failed payment (Spree 6.1 and later). Earlier, #fail is the state
+        # machine's event, which takes no keywords.
+        def session_fail_records_attempt?
+          Spree::PaymentSession.instance_method(:fail).parameters.any? { |_type, name| name == :record_attempt }
+        end
+
+        # A capture PayPal reports DECLINED or FAILED inside the order.
+        def capture_decline(payment_session)
+          status = payment_session.paypal_capture_status
+          {
+            failure_kind: :declined,
+            reason: "PayPal did not take this payment (capture #{status}).",
+            reason_code: status,
+            reference: payment_session.paypal_capture_id
+          }
+        end
+
+        # A capture PayPal refused with a client error ({#paypal_refusal?}).
+        def api_decline(error)
+          issue = paypal_issues(error).first
+          {
+            failure_kind: PAYPAL_FAILURE_KINDS.fetch(issue, :declined),
+            reason: paypal_error_text(error),
+            reason_code: issue
+          }
+        end
+
+        def paypal_issues(error)
+          details = error.try(:details)
+          return [] unless details.is_a?(Array)
+
+          details.filter_map { |detail| detail.try(:issue).presence }
         end
 
         ##
