@@ -206,4 +206,46 @@ RSpec.describe Spree::PaypalMerchant::ApplyExpressDetails do
       expect { apply }.to raise_error(Spree::Core::GatewayError, /postal code/i)
     end
   end
+
+  # A cart of downloads: PayPal asked for no address, so its order has none,
+  # and only the payer's email is written.
+  describe 'with no shipping' do
+    let(:cart) { create_digital_cart(customer: customer, email: nil) }
+    let(:paypal_order) do
+      JSON.parse(File.read(Spree::PaypalMerchant::Engine.root.join('spec/fixtures/approved_express_digital_paypal_order.json')))
+    end
+
+    def apply
+      described_class.new(owner: cart, paypal_order: paypal_order, no_shipping: true).call
+    end
+
+    it "writes the payer's email when the cart has none" do
+      apply
+
+      expect(cart.reload.email).to eq('ada.lovelace@example.com')
+    end
+
+    it "keeps the cart's own email" do
+      cart.update!(email: 'buyer@example.com')
+
+      apply
+
+      expect(cart.reload.email).to eq('buyer@example.com')
+    end
+
+    it 'writes no address' do
+      apply
+
+      expect([cart.reload.ship_address, cart.bill_address]).to eq([nil, nil])
+    end
+
+    it 'writes nothing the second time' do
+      apply
+      allow(Spree).to receive(:carts_update_service).and_call_original
+
+      apply
+
+      expect(Spree).not_to have_received(:carts_update_service)
+    end
+  end
 end

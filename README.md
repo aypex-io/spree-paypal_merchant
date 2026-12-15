@@ -210,6 +210,17 @@ address and delivery choice, and the gem copies them onto the cart.
   decides. This happens atomically under the cart's row lock and is skipped if
   already applied. The existing amount check and the capture follow. If any
   step refuses, the session fails and nothing is captured.
+- **Download-only carts.** When every item in the cart is a download
+  (`cart.digital?`), the express session tells PayPal there is nothing to
+  ship (`NO_SHIPPING`): PayPal asks for no address and offers no delivery, and
+  the session keeps `shipping: false`. An update sends the amount alone.
+  Completing it writes only the payer's email, and only if the cart has none:
+  no address, and nothing that changes the cart's price or tax. A session
+  whose cart changed in between (an item that ships was added, or the last
+  one removed) is refused before PayPal is asked to capture. Tax is the
+  store's to settle: Spree taxes a cart with no shipping address at the
+  market's own country, so a store that taxes by billing address must save
+  the billing address before it creates the express session.
 - **Switch.** `enable_express_checkout` (default on) is exposed with the other
   public preferences so a storefront can hide the button. The gem does not
   enforce it.

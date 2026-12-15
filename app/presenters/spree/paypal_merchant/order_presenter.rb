@@ -17,7 +17,9 @@ module Spree
     # An express order is the exception: the buyer picks the address and the
     # delivery in PayPal's popup. It asks PayPal to collect the address
     # (`GET_FROM_FILE`), sends none of its own, and offers the cart's delivery
-    # rates as PayPal shipping options ({#shipping_options}).
+    # rates as PayPal shipping options ({#shipping_options}). An express order
+    # with nothing to ship (a cart of downloads) asks for no address and
+    # offers no delivery (`NO_SHIPPING`).
     #
     # Every amount is written the way PayPal reads it: exactly the currency's
     # decimal places (`Spree::Money::Rounding.format`), so a yen amount has
@@ -37,11 +39,14 @@ module Spree
       #   pays part of it.
       # @param express [Boolean] an express order: the buyer picks the address
       #   and the delivery in PayPal rather than in the storefront
+      # @param no_shipping [Boolean] an express order with nothing to ship:
+      #   PayPal asks for no address and offers no delivery
       #
-      def initialize(owner, amount: nil, express: false)
+      def initialize(owner, amount: nil, express: false, no_shipping: false)
         @owner = owner
         @amount = amount
         @express = express
+        @no_shipping = no_shipping
       end
 
       attr_reader :owner
@@ -91,16 +96,21 @@ module Spree
       # (PayPal's options are one list for the order). With none, PayPal offers
       # no choice, and the cart's own delivery is what is charged.
       #
-      # @return [Array<PaypalServerSdk::ShippingOption>] always empty unless express
+      # @return [Array<PaypalServerSdk::ShippingOption>] always empty unless
+      #   express, and for an express order with nothing to ship
       #
       def shipping_options
-        @shipping_options ||= express? ? offered_shipping_options : []
+        @shipping_options ||= express? && !no_shipping? ? offered_shipping_options : []
       end
 
       private
 
       def express?
         @express == true
+      end
+
+      def no_shipping?
+        @no_shipping == true
       end
 
       def purchase_unit
@@ -333,13 +343,15 @@ module Spree
         )
       end
 
+      # Nothing to ship: an express order of downloads, or any other order
+      # with no address to send to.
       def shipping_preference
-        if express?
-          PaypalServerSdk::PaypalWalletContextShippingPreference::GET_FROM_FILE
-        elsif owner.ship_address.present?
-          PaypalServerSdk::PaypalWalletContextShippingPreference::SET_PROVIDED_ADDRESS
-        else
+        if no_shipping? || (!express? && owner.ship_address.blank?)
           PaypalServerSdk::PaypalWalletContextShippingPreference::NO_SHIPPING
+        elsif express?
+          PaypalServerSdk::PaypalWalletContextShippingPreference::GET_FROM_FILE
+        else
+          PaypalServerSdk::PaypalWalletContextShippingPreference::SET_PROVIDED_ADDRESS
         end
       end
     end

@@ -65,6 +65,18 @@ module Spree
         AMOUNT_CHANGE_MESSAGE = 'The amount of a PayPal payment session cannot change; create a new payment session for the new amount'
 
         ##
+        # Why an express session is refused: its cart now needs shipping, and
+        # PayPal was asked for no address ({Spree::PaymentSessions::PaypalMerchant#no_shipping?}).
+        #
+        EXPRESS_NOW_SHIPS_MESSAGE = 'PayPal was not asked for a shipping address, and this cart now needs one'
+
+        ##
+        # Why an express session is refused: its cart holds only downloads
+        # now, and PayPal was asked for a shipping address.
+        #
+        EXPRESS_NO_LONGER_SHIPS_MESSAGE = 'PayPal asked for a shipping address, and this cart no longer needs one'
+
+        ##
         # Where an express order's update writes, in PayPal's JSON Patch
         # paths. The gem's orders have one purchase unit, which PayPal names
         # +default+.
@@ -115,7 +127,10 @@ module Spree
         # order the buyer completes in PayPal's popup: PayPal collects the
         # address, and the cart's delivery rates are its shipping options. The
         # session keeps +express: true+ ({Spree::PaymentSessions::PaypalMerchant#express?}).
-        # Nothing else the client sends is stored.
+        # On a cart of downloads (+digital?+) PayPal is asked for no address
+        # and offered no delivery, and the session also keeps +shipping: false+
+        # ({Spree::PaymentSessions::PaypalMerchant#no_shipping?}). Nothing else
+        # the client sends is stored.
         #
         # @param order [Spree::Cart, Spree::Order] the session's owner; a cart during checkout
         # @param amount [Numeric, NilClass] defaults to the owner's total less store credits
@@ -130,6 +145,7 @@ module Spree
           owner = order
           total = amount.presence || owner.total_minus_store_credits
           express = express_requested?(external_data)
+          no_shipping = express && owner.digital?
 
           raise Spree::Core::GatewayError, 'PayPal cannot take a payment of zero' unless total.to_d.positive?
 
@@ -138,7 +154,7 @@ module Spree
           protect_from_error do
             retire_open_sessions(owner)
 
-            order_presenter = OrderPresenter.new(owner, amount: total, express: express)
+            order_presenter = OrderPresenter.new(owner, amount: total, express: express, no_shipping: no_shipping)
             paypal_response = client.orders.create_order(order_presenter.to_json)
 
             session_data = paypal_response.data.as_json
@@ -151,6 +167,7 @@ module Spree
             session_data['enable_apple_pay'] = apple_pay_enabled?
             session_data['enable_card_fields'] = card_fields_enabled?
             session_data['express'] = true if express
+            session_data['shipping'] = false if no_shipping
 
             if card_fields_enabled?
               client_token = generate_client_token
@@ -182,7 +199,12 @@ module Spree
         # as its shipping options ({OrderPresenter#shipping_options}), when it
         # can offer them. The session's amount becomes the amount due. A
         # session that is no longer pending, or a cart with no delivery rate
-        # for its address, is refused before PayPal is asked.
+        # for its address, is refused before PayPal is asked. A session with
+        # nothing to ship ({Spree::PaymentSessions::PaypalMerchant#no_shipping?})
+        # gets the amount alone, and needs no delivery. A cart that changed
+        # between downloads only and something to ship is refused, and the
+        # session stays pending: the storefront creates a new one for the new
+        # amount.
         #
         # Any other session changes nothing. Its amount is the PayPal order's,
         # and the payment records it, so a different amount is refused: the
@@ -194,7 +216,7 @@ module Spree
         #
         # +external_data+ is ignored. The gem writes every key the storefront
         # reads (+id+, +status+, +client_id+, +client_token+,
-        # +enable_apple_pay+, +enable_card_fields+, +express+), and settlement reads
+        # +enable_apple_pay+, +enable_card_fields+, +express+, +shipping+), and settlement reads
         # PayPal's own order (+purchase_units+, +payment_source+), so no key
         # is the client's to write.
         #
@@ -202,8 +224,9 @@ module Spree
         # @param amount [Numeric, String, NilClass]
         # @return [NilClass]
         # @raise [Spree::Core::GatewayError] when the amount is not what is
-        #   due, an express session is no longer pending or its cart has no
-        #   delivery for its address, or PayPal fails
+        #   due, an express session is no longer pending, its cart has no
+        #   delivery for its address, or its cart no longer matches whether
+        #   PayPal was asked for an address, or PayPal fails
         #
         def update_payment_session(payment_session:, amount: nil, **_external_data)
           return update_express_order(payment_session, amount) if payment_session.express?
@@ -236,6 +259,12 @@ module Spree
         # captured. A second confirm of the same PayPal order finds the
         # details written and changes nothing. A PayPal order that already
         # has a capture is settled as it is, with nothing written.
+        #
+        # An express session with nothing to ship
+        # ({Spree::PaymentSessions::PaypalMerchant#no_shipping?}) writes only
+        # the payer's email, when the cart has none. An express session whose
+        # cart changed between downloads only and something to ship fails the
+        # same way, before anything is written or captured.
         #
         # Only a refusal fails the session: PayPal's, a changed amount, or
         # express details that cannot be written. From Spree 6.1, PayPal's
@@ -495,13 +524,17 @@ module Spree
         def update_express_order(payment_session, amount)
           raise Spree::Core::GatewayError, 'This PayPal payment session can no longer change' unless payment_session.pending?
 
+          ensure_express_kind_matches!(payment_session)
           owner = payment_session.owner
-          raise Spree::Core::GatewayError, 'PayPal cannot be offered a delivery for this address' unless owner.fulfillments.joins(:delivery_rates).exists?
+          no_shipping = payment_session.no_shipping?
+          if !no_shipping && !owner.fulfillments.joins(:delivery_rates).exists?
+            raise Spree::Core::GatewayError, 'PayPal cannot be offered a delivery for this address'
+          end
 
           due = owner.total_minus_store_credits
           raise Spree::Core::GatewayError, AMOUNT_CHANGE_MESSAGE if amount.present? && amount.to_d != due.to_d
 
-          order_presenter = OrderPresenter.new(owner, amount: due, express: true)
+          order_presenter = OrderPresenter.new(owner, amount: due, express: true, no_shipping: no_shipping)
           operations = [paypal_patch(PaypalServerSdk::PatchOp::REPLACE, EXPRESS_AMOUNT_PATH, order_presenter.purchase_amount)]
           if order_presenter.shipping_options.any?
             operations << paypal_patch(PaypalServerSdk::PatchOp::ADD, EXPRESS_OPTIONS_PATH, order_presenter.shipping_options)
@@ -604,15 +637,35 @@ module Spree
         #
         # @param payment_session [Spree::PaymentSessions::PaypalMerchant] an express session
         # @param paypal_order [Hash] its approved PayPal order, as JSON
-        # @raise [Spree::Core::GatewayError] when Spree refuses the address, or
-        #   the delivery chosen in PayPal is not offered for it
+        # @raise [Spree::Core::GatewayError] when Spree refuses the address,
+        #   the delivery chosen in PayPal is not offered for it, or the cart
+        #   no longer matches whether PayPal was asked for an address
         #
         def apply_express_details!(payment_session, paypal_order)
-          ApplyExpressDetails.new(owner: payment_session.owner, paypal_order: paypal_order).call
+          ensure_express_kind_matches!(payment_session)
+          ApplyExpressDetails.new(owner: payment_session.owner, paypal_order: paypal_order,
+                                  no_shipping: payment_session.no_shipping?).call
           payment_session.owner.reload
         rescue StandardError
           fail_session(payment_session)
           raise
+        end
+
+        ##
+        # Refuses an express session whose cart changed after PayPal's order
+        # was made: it now holds only downloads and PayPal was asked for an
+        # address, or it now has something to ship and PayPal was asked for
+        # none. A buyer must never pay for a parcel with no address to send
+        # it to.
+        #
+        # @param payment_session [Spree::PaymentSessions::PaypalMerchant] an express session
+        # @raise [Spree::Core::GatewayError]
+        #
+        def ensure_express_kind_matches!(payment_session)
+          digital = payment_session.owner.digital?
+          return if digital == payment_session.no_shipping?
+
+          raise Spree::Core::GatewayError, digital ? EXPRESS_NO_LONGER_SHIPS_MESSAGE : EXPRESS_NOW_SHIPS_MESSAGE
         end
 
         ##

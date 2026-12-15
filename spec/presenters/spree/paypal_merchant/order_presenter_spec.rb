@@ -641,4 +641,44 @@ RSpec.describe Spree::PaypalMerchant::OrderPresenter do
       expect(described_class.new(cart).to_json['body'].purchase_units[0].shipping.address).not_to be_nil
     end
   end
+
+  # A download needs no address: PayPal's popup asks for none and offers no
+  # delivery.
+  describe 'express with no shipping' do
+    let(:cart) { create_digital_cart }
+
+    subject { described_class.new(cart, express: true, no_shipping: true) }
+
+    it 'tells PayPal there is nothing to ship' do
+      expect(body.payment_source.paypal.experience_context.shipping_preference)
+        .to eq(PaypalServerSdk::PaypalWalletContextShippingPreference::NO_SHIPPING)
+    end
+
+    it 'sends no shipping details' do
+      expect(purchase_unit.shipping).to be_nil
+    end
+
+    it 'offers no shipping options' do
+      expect(subject.shipping_options).to eq([])
+    end
+
+    it "charges the cart's total" do
+      expect([amount.value, breakdown_sum]).to eq([format('%.2f', cart.total), cart.total.to_d])
+    end
+
+    it 'counts a gift card or store credit as a discount, with nothing for shipping' do
+      presenter = described_class.new(cart, amount: cart.total - 4, express: true, no_shipping: true)
+      sent = presenter.to_json['body'].purchase_units[0].amount
+
+      expect([sent.value, sent.breakdown.discount.value, sent.breakdown.shipping.value]).to eq(['6.00', '4.00', '0.00'])
+    end
+
+    it 'sends the amount alone when a gift card is larger than the goods' do
+      cart.update_columns(total: cart.total + 5) # rubocop:disable Rails/SkipsModelValidations
+      presenter = described_class.new(cart, amount: 2, express: true, no_shipping: true)
+      sent = presenter.to_json['body'].purchase_units[0].amount
+
+      expect([sent.value, sent.breakdown.nil?]).to eq(['2.00', true])
+    end
+  end
 end
