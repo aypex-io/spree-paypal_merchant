@@ -78,6 +78,7 @@ the webhook address and events, and testing in the sandbox. The card's
 | `test_mode` | Sandbox vs live |
 | `enable_apple_pay` | Offer Apple Pay on the storefront (default on) |
 | `enable_card_fields` | Offer Card Fields on the storefront (default on) |
+| `always_request_3d_secure` | Have the buyer's bank confirm every card (default off). See [3-D Secure](#3-d-secure) |
 | `enable_express_checkout` | Offer PayPal express checkout (PayPal's button on the cart) on the storefront (default on). A storefront switch only: the gem exposes it but does not enforce it |
 
 Webhook URL is the standard Spree v3 payments webhook. PayPal only accepts an
@@ -134,12 +135,15 @@ ignored.
   | Refusal `CARD_EXPIRED` | `expired_card` |
   | Refusal `INSTRUMENT_DECLINED`, `TRANSACTION_REFUSED`, `PAYER_CANNOT_PAY` | `declined` |
   | Refusal `PAYER_ACTION_REQUIRED` | `action_required` |
+  | 3-D Secure check failed or rejected | `authentication_failed` |
+  | 3-D Secure check not finished, or its result unknown | `authentication_required` |
   | Refusal `PAYEE_*` | `provider_account_error` |
   | Any other refusal, or one with no issue code | `provider_error` |
 
   The processor codes are as PayPal names them (`PaypalServerSdk::ProcessorResponseCode`). The
   failed payment's reason code is the processor code when there is one, else
-  the capture status or PayPal's issue code.
+  the capture status or PayPal's issue code. For a 3-D Secure check it is
+  `3DS_` and PayPal's authentication status, such as `3DS_N`.
 - **Canceling an order** with Spree's default (`refund_payments: false`) keeps
   the money at PayPal. Refund the payment in the dashboard before canceling the
   order, or refund it in PayPal. From Spree 6.0.6 a canceled order's completed
@@ -193,6 +197,31 @@ or skipped, and running it again records nothing new:
 ```bash
 bin/rails 'spree:paypal_merchant:sync_refunds[R123456789]'
 ```
+
+## 3-D Secure
+
+3-D Secure is the step where the buyer's bank asks them to confirm a card
+payment. PayPal's Card Fields show it over the checkout, so the storefront has
+nothing to build.
+
+- **A failed check is never charged.** PayPal reports the result and would
+  still capture, at the store's risk. Before it captures a card payment, the
+  gem follows [PayPal's recommended
+  actions](https://developer.paypal.com/docs/checkout/advanced/customize/3d-secure/response-parameters/):
+  a check the buyer failed, the bank rejected, or nobody finished fails the
+  payment session, like any declined card. A payment goes on when the check
+  passed, when PayPal made none, and when none was possible (the bank takes no
+  part, or its system was down) and PayPal says to continue.
+- **When PayPal asks.** By default PayPal asks only where the law requires it,
+  such as for PSD2. Turn on `always_request_3d_secure` to ask for every card.
+  That usually moves the loss from a fraudulent payment to the bank, but some
+  buyers give up at the extra step.
+- **With the setting on, a normal session is for cards.** PayPal takes the
+  request on the card, so the session's PayPal order is made for one. Whether
+  the PayPal wallet or Apple Pay can pay for such an order is untested: try
+  them in the sandbox first if your storefront offers them on a normal session.
+  The setting doesn't reach [express sessions](#express-checkout), whose orders
+  are made for the PayPal wallet. A failed check is refused there too.
 
 ## Apple Pay
 

@@ -131,7 +131,7 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       gateway.create_payment_session(order: cart)
 
       expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new)
-        .with(cart, amount: cart.total_minus_store_credits, express: false, no_shipping: false)
+        .with(cart, amount: cart.total_minus_store_credits, express: false, no_shipping: false, always_request_3d_secure: false)
     end
 
     it 'keeps the keys the storefront reads in external_data' do
@@ -157,27 +157,27 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
     it 'creates an express order for an express session' do
       session = gateway.create_payment_session(order: cart, external_data: { 'express' => true })
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true, no_shipping: false)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, hash_including(express: true, no_shipping: false))
       expect(session.reload.express?).to be(true)
     end
 
     it 'creates a normal order by default' do
       session = gateway.create_payment_session(order: cart)
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: false, no_shipping: false)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, hash_including(express: false, no_shipping: false))
       expect(session.reload.express?).to be(false)
     end
 
     it 'reads the express flag under a symbol key' do
       gateway.create_payment_session(order: cart, external_data: { express: true })
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true, no_shipping: false)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, hash_including(express: true, no_shipping: false))
     end
 
     it 'reads the express flag as the Store API passes it' do
       gateway.create_payment_session(order: cart, external_data: ActionController::Parameters.new('express' => true).permit(:express))
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true, no_shipping: false)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, hash_including(express: true, no_shipping: false))
     end
 
     it 'stores no shipping flag for an express session on a cart that ships' do
@@ -249,6 +249,37 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         session = gateway.create_payment_session(order: cart)
 
         expect(session.external_data).not_to have_key('client_token')
+      end
+    end
+
+    describe 'always asking the bank to confirm a card (3-D Secure)' do
+      def verification_sent(external_data = {})
+        gateway.create_payment_session(order: cart, external_data: external_data)
+        body = nil
+        expect(orders_api).to(have_received(:create_order) { |request| body = request['body'] })
+        body.payment_source.as_json.dig('card', 'attributes', 'verification', 'method')
+      end
+
+      it 'is left to PayPal by default' do
+        expect(verification_sent).to be_nil
+      end
+
+      context 'when the store turned it on' do
+        before { gateway.preferred_always_request_3d_secure = true }
+
+        it 'asks for it on a card session' do
+          expect(verification_sent).to eq('SCA_ALWAYS')
+        end
+
+        it 'asks for nothing on an express session' do
+          expect(verification_sent('express' => true)).to be_nil
+        end
+
+        it 'asks for nothing when the method takes no cards' do
+          gateway.preferred_enable_card_fields = false
+
+          expect(verification_sent).to be_nil
+        end
       end
     end
 
@@ -1060,6 +1091,75 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
           complete
 
           expect(patch_requests).to be_empty
+        end
+      end
+    end
+
+    # The result of the bank's 3-D Secure check on a card.
+    context 'when the bank was asked to confirm the card' do
+      let(:authentication) { { 'liability_shift' => 'NO', 'three_d_secure' => { 'enrollment_status' => 'Y', 'authentication_status' => 'N' } } }
+      let(:card_source) { { 'card' => { 'last_digits' => '5620', 'authentication_result' => authentication } } }
+      let(:approved_order) { { 'id' => payment_session.external_id, 'status' => 'APPROVED', 'payment_source' => card_source } }
+
+      it 'takes no money when the check failed' do
+        complete
+
+        expect(orders_api).not_to have_received(:capture_order)
+      end
+
+      it 'fails the session, and returns it as for any declined card' do
+        expect(complete).to eq(payment_session)
+        expect(payment_session.reload).to be_failed
+      end
+
+      it 'keeps the attempt with the reason from Spree 6.1' do
+        complete
+
+        expect_declined_attempt(failure_kind: 'authentication_failed', reason: [hash_including('code' => '3DS_N')])
+      end
+
+      context 'when the check passed' do
+        let(:authentication) { { 'liability_shift' => 'POSSIBLE', 'three_d_secure' => { 'enrollment_status' => 'Y', 'authentication_status' => 'Y' } } }
+
+        it 'captures and completes the session' do
+          complete
+
+          expect(orders_api).to have_received(:capture_order)
+          expect(payment_session.reload).to be_completed
+        end
+      end
+
+      # PayPal took the money already, so the payment has to be recorded.
+      context 'when PayPal has already captured' do
+        let(:approved_order) { captured.merge('payment_source' => card_source) }
+
+        it 'completes the session' do
+          complete
+
+          expect(payment_session.reload).to be_completed
+        end
+      end
+
+      # The storefront says which sessions are express, so being one can't be a
+      # way past a failed check.
+      context 'when the session is express' do
+        let(:payment_session) do
+          create(:paypal_merchant_payment_session, cart: cart, payment_method: gateway, external_data: { 'express' => true })
+        end
+
+        before { allow(Spree::PaypalMerchant::ApplyExpressDetails).to receive(:new).and_return(instance_double(Spree::PaypalMerchant::ApplyExpressDetails, call: true)) }
+
+        it 'takes no money, and fails the session' do
+          complete
+
+          expect(orders_api).not_to have_received(:capture_order)
+          expect(payment_session.reload).to be_failed
+        end
+
+        it "leaves the cart without PayPal's address and delivery" do
+          complete
+
+          expect(Spree::PaypalMerchant::ApplyExpressDetails).not_to have_received(:new)
         end
       end
     end

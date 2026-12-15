@@ -75,6 +75,25 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
     end
   end
 
+  describe '#always_request_3d_secure?' do
+    it 'is off unless the store turns it on' do
+      expect(gateway.always_request_3d_secure?).to be(false)
+      gateway.preferred_always_request_3d_secure = true
+      expect(gateway.always_request_3d_secure?).to be(true)
+    end
+
+    it 'is off when the method takes no cards' do
+      gateway.preferred_always_request_3d_secure = true
+      gateway.preferred_enable_card_fields = false
+
+      expect(gateway.always_request_3d_secure?).to be(false)
+    end
+
+    it 'is kept from the storefront, which has nothing to do for it' do
+      expect(gateway.public_preferences.keys.map(&:to_s)).not_to include('always_request_3d_secure')
+    end
+  end
+
   it 'has no 5.x checkout flow' do
     own_methods = described_class.instance_methods(false) + described_class.private_instance_methods(false)
 
