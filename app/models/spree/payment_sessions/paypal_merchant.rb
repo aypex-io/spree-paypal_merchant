@@ -73,6 +73,17 @@ module Spree
     end
 
     ##
+    # Whether PayPal was asked for no address, because the session's cart held
+    # only downloads when it was created. Set only by the boolean +false+
+    # under +shipping+.
+    #
+    # @return [TrueClass, FalseClass]
+    #
+    def no_shipping?
+      external_data&.dig('shipping') == false
+    end
+
+    ##
     # @return [Hash, NilClass]
     #
     def paypal_payer
@@ -107,7 +118,8 @@ module Spree
     # Stores a PayPal order read from PayPal on the session. The order's own
     # fields replace the stored ones; the keys the gem put there for the
     # storefront (+client_token+, +enable_apple_pay+, +enable_card_fields+,
-    # +express+) stay, because the session can still be open when it is stored.
+    # +express+, +shipping+) stay, because the session can still be open when
+    # it is stored.
     #
     # When the order holds a capture in the session's currency, the session's
     # amount becomes the amount PayPal captured, which is what its payment

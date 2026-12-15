@@ -210,6 +210,38 @@ RSpec.describe Spree::PaymentSessions::PaypalMerchant do
     end
   end
 
+  describe '#no_shipping?' do
+    it 'is true when the session asked PayPal for no address' do
+      session = create(:paypal_merchant_payment_session, external_data: created_data.merge('express' => true, 'shipping' => false))
+
+      expect(session.reload.no_shipping?).to be true
+    end
+
+    it 'is false for an express session that ships' do
+      session = create(:paypal_merchant_payment_session, external_data: created_data.merge('express' => true))
+
+      expect(session.no_shipping?).to be false
+    end
+
+    it 'is false for anything but the boolean false' do
+      session = create(:paypal_merchant_payment_session, external_data: created_data.merge('shipping' => 'false'))
+
+      expect(session.no_shipping?).to be false
+    end
+
+    it 'is false with no external data' do
+      expect(build(:paypal_merchant_payment_session, external_data: nil).no_shipping?).to be false
+    end
+
+    it 'stays true once the PayPal order is stored' do
+      session = create(:paypal_merchant_payment_session, external_data: created_data.merge('express' => true, 'shipping' => false))
+
+      session.store_paypal_order!(captured_data)
+
+      expect(session.reload.no_shipping?).to be true
+    end
+  end
+
   describe '#store_paypal_order!' do
     let(:external_data) { created_data }
 

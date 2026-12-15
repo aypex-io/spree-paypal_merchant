@@ -114,7 +114,27 @@ ignored.
   issue code, so Spree's failed payments report counts it. A session that
   fails for another reason (the amount due changed, or Spree refused the
   express checkout details) leaves no payment. Before 6.1 no failed payment is
-  recorded.
+  recorded. Each failed payment carries Spree's failure kind, which a
+  storefront turns into a message for the buyer:
+
+  | PayPal says | Failure kind |
+  |---|---|
+  | Capture `DECLINED`/`FAILED`, card processor code `5120` | `insufficient_funds` |
+  | … code `5400` | `expired_card` |
+  | … code `5110` or `00N7` | `incorrect_cvc` |
+  | … code `1330` | `incorrect_number` |
+  | … code `9520` | `lost_or_stolen` |
+  | … code `9500` | `risk_rule` |
+  | … any other code, or none | `declined` |
+  | Refusal `CARD_EXPIRED` | `expired_card` |
+  | Refusal `INSTRUMENT_DECLINED`, `TRANSACTION_REFUSED`, `PAYER_CANNOT_PAY` | `declined` |
+  | Refusal `PAYER_ACTION_REQUIRED` | `action_required` |
+  | Refusal `PAYEE_*` | `provider_account_error` |
+  | Any other refusal, or one with no issue code | `provider_error` |
+
+  The processor codes are as PayPal names them (`PaypalServerSdk::ProcessorResponseCode`). The
+  failed payment's reason code is the processor code when there is one, else
+  the capture status or PayPal's issue code.
 - **Canceling an order** with Spree's default (`refund_payments: false`) keeps
   the money at PayPal. Refund the payment in the dashboard before canceling the
   order, or refund it in PayPal. From Spree 6.0.6 a canceled order's completed
@@ -210,6 +230,19 @@ address and delivery choice, and the gem copies them onto the cart.
   decides. This happens atomically under the cart's row lock and is skipped if
   already applied. The existing amount check and the capture follow. If any
   step refuses, the session fails and nothing is captured.
+- **Download-only carts.** When every item in the cart is a download
+  (`cart.digital?`), the express session tells PayPal there is nothing to
+  ship (`NO_SHIPPING`): PayPal asks for no address and offers no delivery, and
+  the session keeps `shipping: false`. An update sends the amount alone.
+  Completing it writes only an email, and only if the cart has none: a
+  signed-in customer's own (where their downloads go), else the PayPal
+  payer's. No address is written, not even the customer's saved ones, and
+  nothing that changes the cart's price or tax. A session
+  whose cart changed in between (an item that ships was added, or the last
+  one removed) is refused before PayPal is asked to capture. Tax is the
+  store's to settle: Spree taxes a cart with no shipping address at the
+  market's own country, so a store that taxes by billing address must save
+  the billing address before it creates the express session.
 - **Switch.** `enable_express_checkout` (default on) is exposed with the other
   public preferences so a storefront can hide the button. The gem does not
   enforce it.
@@ -312,7 +345,8 @@ bundle exec rspec
 
 Specs run against PostgreSQL (set `DATABASE_URL`). To test one Spree version,
 set `SPREE_VERSION`, for example `SPREE_VERSION=6.0.0 bundle update spree`. CI
-runs Spree 6.0.0 and the newest release, each on Ruby 3.3 and 4.0.
+runs Spree 6.0.0, 6.0.7 (the newest 6.0) and the newest release, each on Ruby
+3.3 and 4.0.
 
 ## License
 

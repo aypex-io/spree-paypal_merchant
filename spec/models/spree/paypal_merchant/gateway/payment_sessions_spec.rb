@@ -14,12 +14,15 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
   end
 
   # The captured order fixture for the cart's total, with its capture at the
-  # given status. The payment records the amount PayPal captured.
-  def captured_order(capture_status)
+  # given status. The payment records the amount PayPal captured. A card
+  # capture carries the card processor's response code.
+  def captured_order(capture_status, processor_code: nil)
     fixture('captured_paypal_order').tap do |data|
       total = format('%.2f', cart.total)
       data['purchase_units'][0]['amount']['value'] = total
-      data['purchase_units'][0]['payments']['captures'][0].merge!('status' => capture_status, 'amount' => { 'currency_code' => 'USD', 'value' => total })
+      capture = data['purchase_units'][0]['payments']['captures'][0]
+      capture.merge!('status' => capture_status, 'amount' => { 'currency_code' => 'USD', 'value' => total })
+      capture['processor_response'] = { 'response_code' => processor_code } if processor_code
     end
   end
 
@@ -127,7 +130,8 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
     it 'sends the cart to PayPal for the amount due' do
       gateway.create_payment_session(order: cart)
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: cart.total_minus_store_credits, express: false)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new)
+        .with(cart, amount: cart.total_minus_store_credits, express: false, no_shipping: false)
     end
 
     it 'keeps the keys the storefront reads in external_data' do
@@ -153,27 +157,59 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
     it 'creates an express order for an express session' do
       session = gateway.create_payment_session(order: cart, external_data: { 'express' => true })
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true, no_shipping: false)
       expect(session.reload.express?).to be(true)
     end
 
     it 'creates a normal order by default' do
       session = gateway.create_payment_session(order: cart)
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: false)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: false, no_shipping: false)
       expect(session.reload.express?).to be(false)
     end
 
     it 'reads the express flag under a symbol key' do
       gateway.create_payment_session(order: cart, external_data: { express: true })
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true, no_shipping: false)
     end
 
     it 'reads the express flag as the Store API passes it' do
       gateway.create_payment_session(order: cart, external_data: ActionController::Parameters.new('express' => true).permit(:express))
 
-      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true)
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new).with(cart, amount: anything, express: true, no_shipping: false)
+    end
+
+    it 'stores no shipping flag for an express session on a cart that ships' do
+      session = gateway.create_payment_session(order: cart, external_data: { 'express' => true })
+
+      expect(session.reload.external_data).not_to have_key('shipping')
+    end
+
+    context 'when the cart is download-only' do
+      let(:cart) { create_digital_cart(store: store, customer: customer) }
+
+      it 'records that an express session asked PayPal for no address' do
+        session = gateway.create_payment_session(order: cart, external_data: { 'express' => true })
+
+        expect(session.reload.external_data.values_at('express', 'shipping')).to eq([true, false])
+      end
+
+      it 'tells PayPal an express order has nothing to ship' do
+        gateway.create_payment_session(order: cart, external_data: { 'express' => true })
+
+        expect(orders_api).to have_received(:create_order) do |request|
+          body = request['body']
+          expect([body.payment_source.paypal.experience_context.shipping_preference, body.purchase_units[0].shipping])
+            .to eq([PaypalServerSdk::PaypalWalletContextShippingPreference::NO_SHIPPING, nil])
+        end
+      end
+
+      it 'stores no shipping flag for a session that is not express' do
+        session = gateway.create_payment_session(order: cart)
+
+        expect(session.reload.external_data).not_to have_key('shipping')
+      end
     end
 
     it 'stores nothing else the client sends' do
@@ -585,6 +621,49 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
           expect(payment_session.reload.amount).to eq(earlier_amount)
         end
       end
+
+      # The cart now holds only downloads, which PayPal was asked to ship.
+      context 'when the cart is now download-only' do
+        let(:cart) { create_digital_cart(customer: customer) }
+
+        it 'refuses before PayPal is asked, and leaves the session pending' do
+          expect { update }.to raise_error(Spree::Core::GatewayError, 'PayPal asked for a shipping address, and this cart no longer needs one')
+
+          expect([patch_requests, payment_session.reload.status]).to eq([[], 'pending'])
+        end
+      end
+    end
+
+    # A cart of downloads: PayPal was asked for no address.
+    context 'when the session is express with no shipping' do
+      let(:cart) { create_digital_cart(customer: customer) }
+      let(:store) { cart.store }
+      let(:stored_data) { fixture('paypal_order').merge(storefront_keys, 'express' => true, 'shipping' => false) }
+      let(:amount_path) { "/purchase_units/@reference_id=='default'/amount" }
+      let(:patch_requests) { [] }
+
+      before do
+        payment_session.update!(amount: cart.total - 2)
+        allow(orders_api).to receive(:patch_order) { |request| patch_requests << request }
+      end
+
+      it 'patches the amount alone, though the cart has no delivery' do
+        update
+
+        expect([patch_requests.sole['body'].map { |patch| [patch.op, patch.path] }, payment_session.reload.amount])
+          .to eq([[['replace', amount_path]], cart.total_minus_store_credits])
+      end
+
+      # Another tab added an item that ships while PayPal's popup was open.
+      context 'when an item that ships was added' do
+        before { add_physical_line(cart) }
+
+        it 'refuses before PayPal is asked, and leaves the session pending' do
+          expect { update }.to raise_error(Spree::Core::GatewayError, 'PayPal was not asked for a shipping address, and this cart now needs one')
+
+          expect([patch_requests, payment_session.reload.status]).to eq([[], 'pending'])
+        end
+      end
     end
   end
 
@@ -704,6 +783,37 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       end
     end
 
+    # A card capture names why the card processor refused it.
+    {
+      '5120' => 'insufficient_funds',
+      '5400' => 'expired_card',
+      '5110' => 'incorrect_cvc',
+      '00N7' => 'incorrect_cvc',
+      '1330' => 'incorrect_number',
+      '9520' => 'lost_or_stolen',
+      '9500' => 'risk_rule',
+      'ZZZZ' => 'declined'
+    }.each do |processor_code, failure_kind|
+      context "when the card processor declined the capture with #{processor_code}" do
+        let(:captured) { captured_order('DECLINED', processor_code: processor_code) }
+
+        it "keeps the decline from Spree 6.1 as #{failure_kind}, with the processor's code" do
+          complete
+
+          expect_declined_attempt(
+            failure_kind: failure_kind,
+            reason: [{ 'message' => 'PayPal did not take this payment (capture DECLINED).', 'code' => processor_code }]
+          )
+        end
+      end
+    end
+
+    it 'gives every failure kind as one Spree 6.1 knows', if: defined?(Spree::PaymentResponse::FAILURE_KINDS) do
+      kinds = described_class::PAYPAL_FAILURE_KINDS.values + described_class::PAYPAL_PROCESSOR_FAILURE_KINDS.values
+
+      expect(kinds.map(&:to_s) - Spree::PaymentResponse::FAILURE_KINDS.map(&:to_s)).to eq([])
+    end
+
     context 'when the PayPal order has no capture' do
       let(:captured) { fixture('captured_paypal_order').tap { |data| data['purchase_units'][0].delete('payments') } }
 
@@ -787,10 +897,11 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         expect(payment_session.reload.status).to eq('failed')
       end
 
-      it 'keeps the refusal as a declined payment from Spree 6.1' do
+      # PayPal named no issue: more likely the store's setup than the buyer's bank.
+      it 'keeps the refusal as a provider error from Spree 6.1' do
         expect { complete }.to raise_error(Spree::Core::GatewayError)
 
-        expect_declined_attempt(failure_kind: 'declined', reason: [{ 'message' => 'HTTP 422' }])
+        expect_declined_attempt(failure_kind: 'provider_error', reason: [{ 'message' => 'HTTP 422' }])
       end
     end
 
@@ -807,6 +918,26 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         expect { complete }.to raise_error(Spree::Core::GatewayError)
 
         expect_declined_attempt(failure_kind: 'declined', reason: [hash_including('code' => 'INSTRUMENT_DECLINED')])
+      end
+    end
+
+    context 'when PayPal refuses an expired card' do
+      before { allow(orders_api).to receive(:capture_order).and_raise(paypal_issue_error(422, 'CARD_EXPIRED')) }
+
+      it 'keeps the attempt as a failed payment from Spree 6.1, as an expired card' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect_declined_attempt(failure_kind: 'expired_card', reason: [hash_including('code' => 'CARD_EXPIRED')])
+      end
+    end
+
+    context 'when PayPal refuses with an issue the gem does not know' do
+      before { allow(orders_api).to receive(:capture_order).and_raise(paypal_issue_error(422, 'SOMETHING_NEW')) }
+
+      it 'keeps the attempt as a provider error from Spree 6.1, not a decline' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect_declined_attempt(failure_kind: 'provider_error', reason: [hash_including('code' => 'SOMETHING_NEW')])
       end
     end
 
@@ -1128,6 +1259,109 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
 
           expect([payment_session.reload.status, payments_on_cart.sole.amount]).to eq(['completed', due])
         end
+      end
+    end
+  end
+
+  describe '#complete_payment_session on a download-only cart' do
+    # A guest's cart: no email until checkout.
+    let(:cart) { create_digital_cart(store: store, customer: nil, email: nil) }
+    let(:payment_session) do
+      create(:paypal_merchant_payment_session, cart: cart, payment_method: gateway,
+                                               external_data: fixture('paypal_order').merge('express' => true, 'shipping' => false))
+    end
+    let(:approved_order) do
+      fixture('approved_express_digital_paypal_order').tap do |data|
+        data['id'] = payment_session.external_id
+        data['purchase_units'][0]['amount']['value'] = format('%.2f', cart.total)
+      end
+    end
+    let(:captured) { captured_order('COMPLETED') }
+
+    before do
+      allow(orders_api).to receive_messages(get_order: paypal_response(approved_order), capture_order: paypal_response(captured))
+    end
+
+    def complete
+      gateway.complete_payment_session(payment_session: payment_session)
+    end
+
+    it "writes the payer's email and settles the capture" do
+      complete
+
+      expect([cart.reload.email, payment_session.reload.status, payments_on_cart.sole.amount])
+        .to eq(['ada.lovelace@example.com', 'completed', cart.total])
+    end
+
+    it 'writes no address and selects no delivery' do
+      complete
+
+      cart.reload
+      expect([cart.ship_address, cart.bill_address, cart.fulfillments.filter_map(&:selected_delivery_rate_id)]).to eq([nil, nil, []])
+    end
+
+    it "keeps the cart's own email" do
+      cart.update!(email: 'buyer@example.com')
+
+      complete
+
+      expect(cart.reload.email).to eq('buyer@example.com')
+    end
+
+    it "writes a signed-in customer's own email, and leaves their saved address off the cart" do
+      customer.update!(bill_address: create(:address, customer: customer))
+      cart.update!(customer: customer)
+
+      complete
+
+      cart.reload
+      expect([cart.email, cart.bill_address_id, payment_session.reload.status]).to eq([customer.email, nil, 'completed'])
+    end
+
+    # The buyer confirms again once PayPal has captured.
+    it 'writes and captures once when completed twice' do
+      complete
+      allow(orders_api).to receive(:get_order).and_return(paypal_response(captured))
+      allow(Spree::PaypalMerchant::ApplyExpressDetails).to receive(:new).and_call_original
+
+      gateway.complete_payment_session(payment_session: payment_session.reload)
+
+      expect(Spree::PaypalMerchant::ApplyExpressDetails).not_to have_received(:new)
+      expect(orders_api).to have_received(:capture_order).once
+      expect(payments_on_cart.count).to eq(1)
+    end
+
+    # Another tab added an item that ships while PayPal's popup was open.
+    context 'when an item that ships was added' do
+      before { add_physical_line(cart) }
+
+      it 'fails the session without capturing' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError, 'PayPal was not asked for a shipping address, and this cart now needs one')
+
+        expect(orders_api).not_to have_received(:capture_order)
+        expect(payment_session.reload.status).to eq('failed')
+      end
+
+      # PayPal declined nothing, and no money moved.
+      it 'records no payment' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect(payments_on_cart).to be_empty
+      end
+    end
+
+    # A session created before the cart lost its last item that ships.
+    context 'when the session asked PayPal for a shipping address' do
+      let(:payment_session) do
+        create(:paypal_merchant_payment_session, cart: cart, payment_method: gateway, external_data: fixture('paypal_order').merge('express' => true))
+      end
+      let(:approved_order) { fixture('approved_express_paypal_order').merge('id' => payment_session.external_id) }
+
+      it 'fails the session without capturing, and records no payment' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError, 'PayPal asked for a shipping address, and this cart no longer needs one')
+
+        expect(orders_api).not_to have_received(:capture_order)
+        expect([payment_session.reload.status, payments_on_cart.count]).to eq(['failed', 0])
       end
     end
   end
