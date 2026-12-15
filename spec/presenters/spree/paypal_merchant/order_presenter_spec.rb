@@ -336,6 +336,46 @@ RSpec.describe Spree::PaypalMerchant::OrderPresenter do
     end
   end
 
+  describe '#delivery_fields' do
+    let(:delivery_fields) { described_class.new(cart).delivery_fields }
+
+    let(:cart) { create(:cart_ready_for_delivery) }
+    let(:ship_address) { cart.ship_address }
+
+    it "gives the cart's delivery name and address, as a new order sends them" do
+      sent = purchase_unit.shipping
+
+      expect(delivery_fields).to match(
+        'name' => { 'full_name' => sent.name.full_name },
+        'address' => a_hash_including('address_line_1' => sent.address.address_line_1, 'admin_area_1' => sent.address.admin_area_1,
+                                      'postal_code' => sent.address.postal_code, 'country_code' => sent.address.country_code)
+      )
+    end
+
+    # PayPal keeps the old value of a field it is not sent.
+    it 'gives a field the address does not have as empty' do
+      ship_address.update!(address2: nil)
+
+      expect(delivery_fields['address']).to include('address_line_2' => '')
+    end
+
+    it 'gives no name when the address has none' do
+      allow(ship_address).to receive(:full_name).and_return('')
+
+      expect(delivery_fields.keys).to eq(['address'])
+    end
+
+    it 'is empty when the cart has no address' do
+      allow(cart).to receive(:ship_address).and_return(nil)
+
+      expect(delivery_fields).to eq({})
+    end
+
+    it 'is empty for an express order, whose address the buyer picks in PayPal' do
+      expect(described_class.new(cart, express: true).delivery_fields).to eq({})
+    end
+  end
+
   context 'charge amount (gift card / store credit covers part of the order)' do
     let(:cart) { create(:cart_ready_for_delivery) }
 

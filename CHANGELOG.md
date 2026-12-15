@@ -1,5 +1,17 @@
 # Changelog
 
+## 6.2.1
+
+### Fixed
+
+- A delivery name or address corrected after the card form opened now reaches
+  PayPal. PayPal kept the one its order was made with, while the order shipped
+  to the corrected one. Completing a card payment now updates PayPal's order
+  with what changed, just before the capture, so the buyer keeps their card
+  details and the storefront has nothing to do. If PayPal refuses the change
+  or doesn't answer, a warning is logged and the payment is taken as before.
+  PayPal wallet and express orders are unchanged.
+
 ## 6.2.0
 
 ### Added

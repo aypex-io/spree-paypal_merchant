@@ -29,6 +29,7 @@ module Spree
       PAYPAL_ITEM_NAME_MAX_LENGTH = 127
       PAYPAL_SHIPPING_LABEL_MAX_LENGTH = 127
       PAYPAL_SHIPPING_OPTIONS_MAX = 10
+      ADDRESS_FIELDS = %w[address_line_1 address_line_2 admin_area_2 admin_area_1 postal_code country_code].freeze
       BREAKDOWN_FIELDS = %i[item_total shipping handling tax_total shipping_discount discount].freeze
 
       ##
@@ -101,6 +102,26 @@ module Spree
       #
       def shipping_options
         @shipping_options ||= express? && !no_shipping? ? offered_shipping_options : []
+      end
+
+      ##
+      # The delivery name and address, as an update of an existing PayPal
+      # order sends them. PayPal merges an address into the one it has, so a
+      # field left out would keep its old value: a field the address doesn't
+      # have is sent empty, which clears it.
+      #
+      # @return [Hash{String => Hash{String => String}}] +name+ and +address+;
+      #   without +name+ when the address has none, and empty when there is no
+      #   address
+      #
+      def delivery_fields
+        return {} if express? || owner.ship_address.blank?
+
+        details = shipping_details
+        name = details.name.full_name.presence
+        fields = { 'address' => ADDRESS_FIELDS.index_with { |field| details.address.public_send(field).to_s } }
+        fields['name'] = { 'full_name' => name } if name
+        fields
       end
 
       private

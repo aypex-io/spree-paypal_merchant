@@ -85,6 +85,12 @@ module Spree
         EXPRESS_OPTIONS_PATH = "/purchase_units/@reference_id=='default'/shipping/options"
 
         ##
+        # Where a card order's delivery name and address are written, followed
+        # by +/name+ or +/address+.
+        #
+        DELIVERY_PATH = "/purchase_units/@reference_id=='default'/shipping"
+
+        ##
         # Why PayPal refused a capture, as Spree 6.1 sorts failed payments
         # ({Spree::PaymentResponse::FAILURE_KINDS}), by PayPal's issue code.
         # An issue not listed, or none, is recorded as +provider_error+: PayPal
@@ -267,6 +273,9 @@ module Spree
         #
         # Does not complete the cart — that is handled by Carts::Complete.
         #
+        # A card order first gets the cart's delivery name and address, when
+        # the buyer corrected them after it was made ({#update_delivery_address}).
+        #
         # An express session ({Spree::PaymentSessions::PaypalMerchant#express?})
         # whose PayPal order has no capture yet first gets what the buyer gave
         # PayPal written onto its cart ({ApplyExpressDetails}): the address,
@@ -310,6 +319,7 @@ module Spree
           if payment_session_class.paypal_capture_in(paypal_order).blank?
             apply_express_details!(payment_session, paypal_order) if payment_session.express?
             ensure_amount_matches!(payment_session, response)
+            update_delivery_address(payment_session, paypal_order)
             response = capture_paypal_order(payment_session.external_id)
           end
 
@@ -686,6 +696,51 @@ module Spree
           return if digital == payment_session.no_shipping?
 
           raise Spree::Core::GatewayError, digital ? EXPRESS_NO_LONGER_SHIPS_MESSAGE : EXPRESS_NOW_SHIPS_MESSAGE
+        end
+
+        ##
+        # Gives a card order the cart's delivery name and address before it is
+        # captured, when they are no longer the ones it was made with. The
+        # card form stays open while the buyer corrects them, and PayPal keeps
+        # what it was sent first.
+        #
+        # Only what differs is sent. PayPal returns a name and address as they
+        # were sent, so an order nobody corrected is left alone.
+        #
+        # Only a card order is changed. In a PayPal wallet the buyer approved
+        # the address in PayPal's own window. So did the buyer of an express order,
+        # even one paid by card there. An order made with no address gets none.
+        #
+        # The address is PayPal's record of the delivery, not a condition of
+        # the payment, so a change PayPal refuses or never answers is logged
+        # and the payment goes on.
+        #
+        # @param payment_session [Spree::PaymentSessions::PaypalMerchant]
+        # @param paypal_order [Hash] its PayPal order, not captured yet, as JSON
+        #
+        def update_delivery_address(payment_session, paypal_order)
+          return if payment_session.express? || !paypal_order.dig('payment_source', 'card')
+
+          delivery = paypal_order.dig('purchase_units', 0, 'shipping')
+          return if delivery.blank? || delivery['address'].blank?
+
+          corrected = OrderPresenter.new(payment_session.owner).delivery_fields.reject do |part, fields|
+            fields.all? { |field, value| delivery.dig(part, field).to_s == value }
+          end
+          return if corrected.empty?
+
+          operations = corrected.map { |part, fields| paypal_patch(PaypalServerSdk::PatchOp::ADD, "#{DELIVERY_PATH}/#{part}", fields) }
+          client.orders.patch_order('id' => payment_session.external_id, 'body' => operations)
+        rescue PaypalServerSdk::APIException => e
+          log_delivery_address_kept(payment_session, paypal_issues(e).join(', ').presence || "HTTP #{e.response_code}")
+        rescue *UNKNOWN_OUTCOME_ERRORS => e
+          log_delivery_address_kept(payment_session, e.class.name)
+        end
+
+        # Names the order and the reason only, never the address.
+        def log_delivery_address_kept(payment_session, reason)
+          Rails.logger.warn('[spree-paypal_merchant] PayPal may still hold the earlier delivery address ' \
+                            "on order #{payment_session.external_id} (#{reason}); taking the payment")
         end
 
         ##
