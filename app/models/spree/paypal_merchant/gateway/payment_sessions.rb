@@ -87,9 +87,12 @@ module Spree
         ##
         # Why PayPal refused a capture, as Spree 6.1 sorts failed payments
         # ({Spree::PaymentResponse::FAILURE_KINDS}), by PayPal's issue code.
-        # An issue not listed is recorded as +declined+.
+        # An issue not listed, or none, is recorded as +provider_error+: PayPal
+        # gave no reason that blames the buyer's bank, and an unexplained
+        # refusal is more often the store's PayPal setup.
         #
         PAYPAL_FAILURE_KINDS = {
+          'CARD_EXPIRED' => :expired_card,
           'INSTRUMENT_DECLINED' => :declined,
           'TRANSACTION_REFUSED' => :declined,
           'PAYER_CANNOT_PAY' => :declined,
@@ -98,6 +101,21 @@ module Spree
           'PAYEE_ACCOUNT_LOCKED_OR_CLOSED' => :provider_account_error,
           'PAYEE_ACCOUNT_INVALID' => :provider_account_error,
           'PAYEE_NOT_ENABLED_FOR_CARD_PROCESSING' => :provider_account_error
+        }.freeze
+
+        ##
+        # Why the card processor declined a capture PayPal reports +DECLINED+
+        # or +FAILED+, by the capture's +processor_response.response_code+, as
+        # PayPal's card-testing reference names them. A code not listed, or a
+        # capture with none (a PayPal balance, not a card), is +declined+.
+        #
+        PAYPAL_PROCESSOR_FAILURE_KINDS = {
+          '5120' => :insufficient_funds, # INSUFFICIENT_FUNDS
+          '5400' => :expired_card, # EXPIRED_CARD
+          '00N7' => :incorrect_cvc, # CVV2_FAILURE_POSSIBLE_RETRY_WITH_CVV
+          '1330' => :incorrect_number, # INVALID_ACCOUNT
+          '9520' => :lost_or_stolen, # LOST_OR_STOLEN
+          '9500' => :risk_rule # SUSPECTED_FRAUD
         }.freeze
 
         ##
@@ -722,13 +740,15 @@ module Spree
           Spree::PaymentSession.instance_method(:fail).parameters.any? { |_type, name| name == :record_attempt }
         end
 
-        # A capture PayPal reports DECLINED or FAILED inside the order.
+        # A capture PayPal reports DECLINED or FAILED inside the order, with
+        # the card processor's code when there is one.
         def capture_decline(payment_session)
           status = payment_session.paypal_capture_status
+          processor_code = payment_session.paypal_capture&.dig('processor_response', 'response_code').presence
           {
-            failure_kind: :declined,
+            failure_kind: PAYPAL_PROCESSOR_FAILURE_KINDS.fetch(processor_code, :declined),
             reason: "PayPal did not take this payment (capture #{status}).",
-            reason_code: status,
+            reason_code: processor_code || status,
             reference: payment_session.paypal_capture_id
           }
         end
@@ -737,7 +757,7 @@ module Spree
         def api_decline(error)
           issue = paypal_issues(error).first
           {
-            failure_kind: PAYPAL_FAILURE_KINDS.fetch(issue, :declined),
+            failure_kind: PAYPAL_FAILURE_KINDS.fetch(issue, :provider_error),
             reason: paypal_error_text(error),
             reason_code: issue
           }

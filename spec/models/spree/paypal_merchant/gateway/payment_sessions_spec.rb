@@ -14,12 +14,15 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
   end
 
   # The captured order fixture for the cart's total, with its capture at the
-  # given status. The payment records the amount PayPal captured.
-  def captured_order(capture_status)
+  # given status. The payment records the amount PayPal captured. A card
+  # capture carries the card processor's response code.
+  def captured_order(capture_status, processor_code: nil)
     fixture('captured_paypal_order').tap do |data|
       total = format('%.2f', cart.total)
       data['purchase_units'][0]['amount']['value'] = total
-      data['purchase_units'][0]['payments']['captures'][0].merge!('status' => capture_status, 'amount' => { 'currency_code' => 'USD', 'value' => total })
+      capture = data['purchase_units'][0]['payments']['captures'][0]
+      capture.merge!('status' => capture_status, 'amount' => { 'currency_code' => 'USD', 'value' => total })
+      capture['processor_response'] = { 'response_code' => processor_code } if processor_code
     end
   end
 
@@ -780,6 +783,36 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       end
     end
 
+    # A card capture names why the card processor refused it.
+    {
+      '5120' => 'insufficient_funds',
+      '5400' => 'expired_card',
+      '00N7' => 'incorrect_cvc',
+      '1330' => 'incorrect_number',
+      '9520' => 'lost_or_stolen',
+      '9500' => 'risk_rule',
+      'ZZZZ' => 'declined'
+    }.each do |processor_code, failure_kind|
+      context "when the card processor declined the capture with #{processor_code}" do
+        let(:captured) { captured_order('DECLINED', processor_code: processor_code) }
+
+        it "keeps the decline from Spree 6.1 as #{failure_kind}, with the processor's code" do
+          complete
+
+          expect_declined_attempt(
+            failure_kind: failure_kind,
+            reason: [{ 'message' => 'PayPal did not take this payment (capture DECLINED).', 'code' => processor_code }]
+          )
+        end
+      end
+    end
+
+    it 'gives every failure kind as one Spree 6.1 knows', if: defined?(Spree::PaymentResponse::FAILURE_KINDS) do
+      kinds = described_class::PAYPAL_FAILURE_KINDS.values + described_class::PAYPAL_PROCESSOR_FAILURE_KINDS.values
+
+      expect(kinds.map(&:to_s) - Spree::PaymentResponse::FAILURE_KINDS.map(&:to_s)).to eq([])
+    end
+
     context 'when the PayPal order has no capture' do
       let(:captured) { fixture('captured_paypal_order').tap { |data| data['purchase_units'][0].delete('payments') } }
 
@@ -863,10 +896,11 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         expect(payment_session.reload.status).to eq('failed')
       end
 
-      it 'keeps the refusal as a declined payment from Spree 6.1' do
+      # PayPal named no issue: more likely the store's setup than the buyer's bank.
+      it 'keeps the refusal as a provider error from Spree 6.1' do
         expect { complete }.to raise_error(Spree::Core::GatewayError)
 
-        expect_declined_attempt(failure_kind: 'declined', reason: [{ 'message' => 'HTTP 422' }])
+        expect_declined_attempt(failure_kind: 'provider_error', reason: [{ 'message' => 'HTTP 422' }])
       end
     end
 
@@ -883,6 +917,26 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         expect { complete }.to raise_error(Spree::Core::GatewayError)
 
         expect_declined_attempt(failure_kind: 'declined', reason: [hash_including('code' => 'INSTRUMENT_DECLINED')])
+      end
+    end
+
+    context 'when PayPal refuses an expired card' do
+      before { allow(orders_api).to receive(:capture_order).and_raise(paypal_issue_error(422, 'CARD_EXPIRED')) }
+
+      it 'keeps the attempt as a failed payment from Spree 6.1, as an expired card' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect_declined_attempt(failure_kind: 'expired_card', reason: [hash_including('code' => 'CARD_EXPIRED')])
+      end
+    end
+
+    context 'when PayPal refuses with an issue the gem does not know' do
+      before { allow(orders_api).to receive(:capture_order).and_raise(paypal_issue_error(422, 'SOMETHING_NEW')) }
+
+      it 'keeps the attempt as a provider error from Spree 6.1, not a decline' do
+        expect { complete }.to raise_error(Spree::Core::GatewayError)
+
+        expect_declined_attempt(failure_kind: 'provider_error', reason: [hash_including('code' => 'SOMETHING_NEW')])
       end
     end
 

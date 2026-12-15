@@ -323,7 +323,8 @@ bundle exec rspec
 
 Specs run against PostgreSQL (set `DATABASE_URL`). To test one Spree version,
 set `SPREE_VERSION`, for example `SPREE_VERSION=6.0.0 bundle update spree`. CI
-runs Spree 6.0.0 and the newest release, each on Ruby 3.3 and 4.0.
+runs Spree 6.0.0, 6.0.7 (the newest 6.0) and the newest release, each on Ruby
+3.3 and 4.0.
 
 ## License
 
