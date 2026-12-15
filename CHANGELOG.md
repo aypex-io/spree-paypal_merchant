@@ -1,5 +1,46 @@
 # Changelog
 
+## 6.2.0
+
+### Added
+
+- Express checkout on a cart of downloads (`cart.digital?`). The express
+  session tells PayPal there is nothing to ship (`NO_SHIPPING`), so PayPal's
+  popup asks for no address and offers no delivery, and the session keeps
+  `shipping: false`. An update sends the amount alone. Completing it writes
+  only the payer's email, and only if the cart has none: no address, and
+  nothing that changes the cart's price or tax. Before, such a session failed
+  at completion, because Spree refused the address PayPal's empty shipping
+  block produced.
+- An express session whose cart changed between downloads only and something
+  to ship (an item that ships was added, or the last one removed) is refused
+  before PayPal is asked to capture. The session fails with no failed payment
+  recorded; at update it is refused and stays pending.
+- Spree 6.1: a capture PayPal reports `DECLINED` or `FAILED` takes its failure
+  kind from the card processor's response code, and records that code as the
+  reason code:
+
+  | Processor code | Failure kind |
+  |---|---|
+  | `5120` (insufficient funds) | `insufficient_funds` |
+  | `5400` (expired card) | `expired_card` |
+  | `00N7` (CVV2 failure) | `incorrect_cvc` |
+  | `1330` (invalid account) | `incorrect_number` |
+  | `9520` (lost or stolen) | `lost_or_stolen` |
+  | `9500` (suspected fraud) | `risk_rule` |
+  | any other, or none | `declined` |
+
+- Spree 6.1: a refusal with issue `CARD_EXPIRED` is recorded as
+  `expired_card`.
+
+### Changed
+
+- Spree 6.1: a PayPal refusal whose issue code the gem doesn't know, or that
+  has none, is recorded as `provider_error`, not `declined`. A storefront then
+  shows a processing problem rather than telling the buyer their bank
+  declined, when the cause is more likely the store's PayPal setup.
+- CI also runs the newest Spree 6.0 (6.0.7).
+
 ## 6.1.1
 
 ### Fixed

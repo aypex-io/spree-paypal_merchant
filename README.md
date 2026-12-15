@@ -114,7 +114,27 @@ ignored.
   issue code, so Spree's failed payments report counts it. A session that
   fails for another reason (the amount due changed, or Spree refused the
   express checkout details) leaves no payment. Before 6.1 no failed payment is
-  recorded.
+  recorded. Each failed payment carries Spree's failure kind, which a
+  storefront turns into a message for the buyer:
+
+  | PayPal says | Failure kind |
+  |---|---|
+  | Capture `DECLINED`/`FAILED`, card processor code `5120` | `insufficient_funds` |
+  | … code `5400` | `expired_card` |
+  | … code `00N7` | `incorrect_cvc` |
+  | … code `1330` | `incorrect_number` |
+  | … code `9520` | `lost_or_stolen` |
+  | … code `9500` | `risk_rule` |
+  | … any other code, or none | `declined` |
+  | Refusal `CARD_EXPIRED` | `expired_card` |
+  | Refusal `INSTRUMENT_DECLINED`, `TRANSACTION_REFUSED`, `PAYER_CANNOT_PAY` | `declined` |
+  | Refusal `PAYER_ACTION_REQUIRED` | `action_required` |
+  | Refusal `PAYEE_*` | `provider_account_error` |
+  | Any other refusal, or one with no issue code | `provider_error` |
+
+  The processor codes are named as in PayPal's card-testing reference. The
+  failed payment's reason code is the processor code when there is one, else
+  the capture status or PayPal's issue code.
 - **Canceling an order** with Spree's default (`refund_payments: false`) keeps
   the money at PayPal. Refund the payment in the dashboard before canceling the
   order, or refund it in PayPal. From Spree 6.0.6 a canceled order's completed
