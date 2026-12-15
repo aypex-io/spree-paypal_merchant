@@ -210,7 +210,8 @@ RSpec.describe Spree::PaypalMerchant::ApplyExpressDetails do
   # A cart of downloads: PayPal asked for no address, so its order has none,
   # and only the payer's email is written.
   describe 'with no shipping' do
-    let(:cart) { create_digital_cart(customer: customer, email: nil) }
+    # A guest's cart: no customer, and no email until checkout.
+    let(:cart) { create_digital_cart(customer: nil, email: nil) }
     let(:paypal_order) do
       JSON.parse(File.read(Spree::PaypalMerchant::Engine.root.join('spec/fixtures/approved_express_digital_paypal_order.json')))
     end
@@ -219,7 +220,7 @@ RSpec.describe Spree::PaypalMerchant::ApplyExpressDetails do
       described_class.new(owner: cart, paypal_order: paypal_order, no_shipping: true).call
     end
 
-    it "writes the payer's email when the cart has none" do
+    it "writes the payer's email when a guest's cart has none" do
       apply
 
       expect(cart.reload.email).to eq('ada.lovelace@example.com')
@@ -239,13 +240,33 @@ RSpec.describe Spree::PaypalMerchant::ApplyExpressDetails do
       expect([cart.reload.ship_address, cart.bill_address]).to eq([nil, nil])
     end
 
-    it 'writes nothing the second time' do
+    it 'keeps the email it wrote when PayPal is read again with another' do
       apply
-      allow(Spree).to receive(:carts_update_service).and_call_original
+      paypal_order['payer']['email_address'] = 'someone.else@example.com'
 
       apply
 
-      expect(Spree).not_to have_received(:carts_update_service)
+      expect(cart.reload.email).to eq('ada.lovelace@example.com')
+    end
+
+    # A signed-in customer's cart carries no email of its own until
+    # checkout. Their downloads go to the address they signed in with.
+    context "when the cart is a signed-in customer's" do
+      let(:cart) { create_digital_cart(customer: customer, email: nil) }
+
+      it "writes the customer's own email, not PayPal's" do
+        apply
+
+        expect(cart.reload.email).to eq(customer.email)
+      end
+
+      it "leaves the customer's saved billing address off the cart" do
+        customer.update!(bill_address: create(:address, customer: customer))
+
+        apply
+
+        expect([cart.reload.ship_address_id, cart.bill_address_id]).to eq([nil, nil])
+      end
     end
   end
 end

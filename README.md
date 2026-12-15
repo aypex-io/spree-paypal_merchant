@@ -121,7 +121,7 @@ ignored.
   |---|---|
   | Capture `DECLINED`/`FAILED`, card processor code `5120` | `insufficient_funds` |
   | … code `5400` | `expired_card` |
-  | … code `00N7` | `incorrect_cvc` |
+  | … code `5110` or `00N7` | `incorrect_cvc` |
   | … code `1330` | `incorrect_number` |
   | … code `9520` | `lost_or_stolen` |
   | … code `9500` | `risk_rule` |
@@ -132,7 +132,7 @@ ignored.
   | Refusal `PAYEE_*` | `provider_account_error` |
   | Any other refusal, or one with no issue code | `provider_error` |
 
-  The processor codes are named as in PayPal's card-testing reference. The
+  The processor codes are as PayPal names them (`PaypalServerSdk::ProcessorResponseCode`). The
   failed payment's reason code is the processor code when there is one, else
   the capture status or PayPal's issue code.
 - **Canceling an order** with Spree's default (`refund_payments: false`) keeps
@@ -234,8 +234,10 @@ address and delivery choice, and the gem copies them onto the cart.
   (`cart.digital?`), the express session tells PayPal there is nothing to
   ship (`NO_SHIPPING`): PayPal asks for no address and offers no delivery, and
   the session keeps `shipping: false`. An update sends the amount alone.
-  Completing it writes only the payer's email, and only if the cart has none:
-  no address, and nothing that changes the cart's price or tax. A session
+  Completing it writes only an email, and only if the cart has none: a
+  signed-in customer's own (where their downloads go), else the PayPal
+  payer's. No address is written, not even the customer's saved ones, and
+  nothing that changes the cart's price or tax. A session
   whose cart changed in between (an item that ships was added, or the last
   one removed) is refused before PayPal is asked to capture. Tax is the
   store's to settle: Spree taxes a cart with no shipping address at the

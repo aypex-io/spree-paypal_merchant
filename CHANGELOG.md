@@ -8,8 +8,10 @@
   session tells PayPal there is nothing to ship (`NO_SHIPPING`), so PayPal's
   popup asks for no address and offers no delivery, and the session keeps
   `shipping: false`. An update sends the amount alone. Completing it writes
-  only the payer's email, and only if the cart has none: no address, and
-  nothing that changes the cart's price or tax. Before, such a session failed
+  only an email, and only if the cart has none: a signed-in customer's own
+  (where their downloads go), else the PayPal payer's. No address is written,
+  not even the customer's saved ones, and nothing that changes the cart's
+  price or tax. Before, such a session failed
   at completion, because Spree refused the address PayPal's empty shipping
   block produced.
 - An express session whose cart changed between downloads only and something
@@ -24,7 +26,7 @@
   |---|---|
   | `5120` (insufficient funds) | `insufficient_funds` |
   | `5400` (expired card) | `expired_card` |
-  | `00N7` (CVV2 failure) | `incorrect_cvc` |
+  | `5110`, `00N7` (CVV2 failure) | `incorrect_cvc` |
   | `1330` (invalid account) | `incorrect_number` |
   | `9520` (lost or stolen) | `lost_or_stolen` |
   | `9500` (suspected fraud) | `risk_rule` |

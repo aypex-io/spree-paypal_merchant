@@ -31,9 +31,11 @@ module Spree
     # with what the cart now owes before it captures.
     #
     # A cart of downloads asked PayPal for no address (+no_shipping+), so only
-    # the payer's email is written, when the cart has none. Nothing that
-    # prices or taxes the cart changes, so the amount PayPal approved stays
-    # what the cart owes.
+    # an email is written, when the cart has none: a signed-in customer's own,
+    # where the downloads must go, else the payer's. It is written on the cart
+    # itself, not through the Store API's update, which would also fill the
+    # customer's saved addresses in. Nothing that prices or taxes the cart
+    # changes, so the amount PayPal approved stays what the cart owes.
     #
     class ApplyExpressDetails
       ##
@@ -124,13 +126,16 @@ module Spree
         raise Spree::Core::GatewayError, result.error.to_s if result.failure?
       end
 
-      # A cart of downloads gets only the payer's email, and only when it has
-      # none, so a second call writes nothing.
+      # A cart of downloads gets only an email, and only when it has none, so
+      # a second call writes nothing.
       def write_email
-        return if email.blank?
+        return if owner.email.present?
 
-        result = Spree.carts_update_service.call(cart: owner, params: { email: email })
-        raise Spree::Core::GatewayError, result.error.to_s if result.failure?
+        address = owner.customer&.email.presence || payer['email_address']
+        return if address.blank?
+
+        owner.email = address
+        raise Spree::Core::GatewayError, owner.errors.full_messages.to_sentence unless owner.save
       end
 
       # PayPal's only when the cart has none: one the buyer gave the store wins.

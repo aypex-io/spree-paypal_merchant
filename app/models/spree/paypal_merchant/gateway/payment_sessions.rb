@@ -106,12 +106,13 @@ module Spree
         ##
         # Why the card processor declined a capture PayPal reports +DECLINED+
         # or +FAILED+, by the capture's +processor_response.response_code+, as
-        # PayPal's card-testing reference names them. A code not listed, or a
+        # PayPal names them ({PaypalServerSdk::ProcessorResponseCode}). A code not listed, or a
         # capture with none (a PayPal balance, not a card), is +declined+.
         #
         PAYPAL_PROCESSOR_FAILURE_KINDS = {
           '5120' => :insufficient_funds, # INSUFFICIENT_FUNDS
           '5400' => :expired_card, # EXPIRED_CARD
+          '5110' => :incorrect_cvc, # CVV2_FAILURE
           '00N7' => :incorrect_cvc, # CVV2_FAILURE_POSSIBLE_RETRY_WITH_CVV
           '1330' => :incorrect_number, # INVALID_ACCOUNT
           '9520' => :lost_or_stolen, # LOST_OR_STOLEN
@@ -280,7 +281,8 @@ module Spree
         #
         # An express session with nothing to ship
         # ({Spree::PaymentSessions::PaypalMerchant#no_shipping?}) writes only
-        # the payer's email, when the cart has none. An express session whose
+        # an email, when the cart has none: the signed-in customer's own, else
+        # the payer's. An express session whose
         # cart changed between downloads only and something to ship fails the
         # same way, before anything is written or captured.
         #

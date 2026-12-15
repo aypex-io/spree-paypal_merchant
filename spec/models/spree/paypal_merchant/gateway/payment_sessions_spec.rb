@@ -787,6 +787,7 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
     {
       '5120' => 'insufficient_funds',
       '5400' => 'expired_card',
+      '5110' => 'incorrect_cvc',
       '00N7' => 'incorrect_cvc',
       '1330' => 'incorrect_number',
       '9520' => 'lost_or_stolen',
@@ -1263,7 +1264,8 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
   end
 
   describe '#complete_payment_session on a download-only cart' do
-    let(:cart) { create_digital_cart(store: store, customer: customer, email: nil) }
+    # A guest's cart: no email until checkout.
+    let(:cart) { create_digital_cart(store: store, customer: nil, email: nil) }
     let(:payment_session) do
       create(:paypal_merchant_payment_session, cart: cart, payment_method: gateway,
                                                external_data: fixture('paypal_order').merge('express' => true, 'shipping' => false))
@@ -1306,15 +1308,25 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       expect(cart.reload.email).to eq('buyer@example.com')
     end
 
+    it "writes a signed-in customer's own email, and leaves their saved address off the cart" do
+      customer.update!(bill_address: create(:address, customer: customer))
+      cart.update!(customer: customer)
+
+      complete
+
+      cart.reload
+      expect([cart.email, cart.bill_address_id, payment_session.reload.status]).to eq([customer.email, nil, 'completed'])
+    end
+
     # The buyer confirms again once PayPal has captured.
     it 'writes and captures once when completed twice' do
       complete
       allow(orders_api).to receive(:get_order).and_return(paypal_response(captured))
-      allow(Spree).to receive(:carts_update_service).and_call_original
+      allow(Spree::PaypalMerchant::ApplyExpressDetails).to receive(:new).and_call_original
 
       gateway.complete_payment_session(payment_session: payment_session.reload)
 
-      expect(Spree).not_to have_received(:carts_update_service)
+      expect(Spree::PaypalMerchant::ApplyExpressDetails).not_to have_received(:new)
       expect(orders_api).to have_received(:capture_order).once
       expect(payments_on_cart.count).to eq(1)
     end
