@@ -179,7 +179,8 @@ module Spree
           protect_from_error do
             retire_open_sessions(owner)
 
-            order_presenter = OrderPresenter.new(owner, amount: total, express: express, no_shipping: no_shipping)
+            order_presenter = OrderPresenter.new(owner, amount: total, express: express, no_shipping: no_shipping,
+                                                        always_request_3d_secure: always_request_3d_secure?)
             paypal_response = client.orders.create_order(order_presenter.to_json)
 
             session_data = paypal_response.data.as_json
@@ -273,6 +274,10 @@ module Spree
         #
         # Does not complete the cart — that is handled by Carts::Complete.
         #
+        # A card whose bank was asked to confirm it (3-D Secure) and didn't is
+        # not charged: the session fails as for any declined card
+        # ({CardAuthentication}).
+        #
         # A card order first gets the cart's delivery name and address, when
         # the buyer corrected them after it was made ({#update_delivery_address}).
         #
@@ -317,6 +322,8 @@ module Spree
           response = fetch_paypal_order(payment_session.external_id)
           paypal_order = response.data.as_json
           if payment_session_class.paypal_capture_in(paypal_order).blank?
+            return payment_session if authentication_declined?(payment_session, paypal_order)
+
             apply_express_details!(payment_session, paypal_order) if payment_session.express?
             ensure_amount_matches!(payment_session, response)
             update_delivery_address(payment_session, paypal_order)
@@ -696,6 +703,24 @@ module Spree
           return if digital == payment_session.no_shipping?
 
           raise Spree::Core::GatewayError, digital ? EXPRESS_NO_LONGER_SHIPS_MESSAGE : EXPRESS_NOW_SHIPS_MESSAGE
+        end
+
+        ##
+        # Fails the session when the buyer's bank was asked to confirm the card
+        # (3-D Secure) and didn't. PayPal would still capture, at the store's
+        # own risk. An express session is no exception: the storefront says
+        # which sessions are express.
+        #
+        # @param payment_session [Spree::PaymentSessions::PaypalMerchant]
+        # @param paypal_order [Hash] its PayPal order, not captured yet, as JSON
+        # @return [TrueClass, FalseClass]
+        #
+        def authentication_declined?(payment_session, paypal_order)
+          decline = CardAuthentication.new(paypal_order).decline
+          return false unless decline
+
+          fail_session(payment_session, decline: decline)
+          true
         end
 
         ##

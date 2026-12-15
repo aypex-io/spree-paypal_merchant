@@ -42,12 +42,15 @@ module Spree
       #   and the delivery in PayPal rather than in the storefront
       # @param no_shipping [Boolean] an express order with nothing to ship:
       #   PayPal asks for no address and offers no delivery
+      # @param always_request_3d_secure [Boolean] have the buyer's bank confirm
+      #   the card, whatever the law asks for. Ignored for an express order.
       #
-      def initialize(owner, amount: nil, express: false, no_shipping: false)
+      def initialize(owner, amount: nil, express: false, no_shipping: false, always_request_3d_secure: false)
         @owner = owner
         @amount = amount
         @express = express
         @no_shipping = no_shipping
+        @always_request_3d_secure = always_request_3d_secure
       end
 
       attr_reader :owner
@@ -353,12 +356,26 @@ module Spree
       end
 
       def payment_source
+        return card_payment_source if @always_request_3d_secure && !express?
+
         PaypalServerSdk::PaymentSource.new(
           paypal: PaypalServerSdk::PaypalWallet.new(
             experience_context: PaypalServerSdk::PaypalWalletExperienceContext.new(
               brand_name: owner.store&.name,
               shipping_preference: shipping_preference,
               user_action: PaypalServerSdk::PaypalExperienceUserAction::PAY_NOW
+            )
+          )
+        )
+      end
+
+      # PayPal takes the request for 3-D Secure only with a card as the source.
+      # The card itself comes from the buyer's card form.
+      def card_payment_source
+        PaypalServerSdk::PaymentSource.new(
+          card: PaypalServerSdk::CardRequest.new(
+            attributes: PaypalServerSdk::CardAttributes.new(
+              verification: PaypalServerSdk::CardVerification.new(method: 'SCA_ALWAYS')
             )
           )
         )

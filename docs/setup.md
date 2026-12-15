@@ -61,6 +61,7 @@ credentials came from.
    | **Test Mode** | On for Sandbox credentials, off for Live. |
    | **Enable Apple Pay** | Offers Apple Pay at checkout. Needs [Apple Pay](#apple-pay) set up in PayPal. |
    | **Enable Card Fields** | Offers card payments at checkout. Needs **Advanced Credit and Debit Card Payments** from step 1. |
+   | **Always Request 3d Secure** | Leave it off to start with: PayPal then asks the buyer's bank to confirm a card only where the law requires it. On, the bank is asked for every card. That usually makes the bank, not you, pay for fraud, but some buyers give up at the extra step. If you also offer PayPal or Apple Pay at checkout, test them again after turning it on. |
    | **Enable Express Checkout** | Lets storefronts that support it offer PayPal on the cart, where PayPal collects the address. If your store requires a phone number on addresses, leave it off: a buyer whose PayPal account has no phone number would fail at the end of checkout. |
 
 4. Save. Spree doesn't check the Client ID and Secret with PayPal when you save.

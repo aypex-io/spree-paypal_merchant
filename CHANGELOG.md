@@ -1,5 +1,27 @@
 # Changelog
 
+## 6.3.0
+
+### Added
+
+- `always_request_3d_secure` (default off): PayPal has the buyer's bank confirm
+  every card (3-D Secure), not only where the law requires it. With it on, a
+  normal payment session's PayPal order is made for a card; whether the PayPal
+  wallet or Apple Pay can pay for such an order is untested. It doesn't apply to
+  express sessions or to methods with card fields off.
+
+### Fixed
+
+- A card is no longer charged when the buyer's bank was asked to confirm it
+  (3-D Secure) and didn't. PayPal reports a failed check but still captures if
+  asked, and the gem captured without reading the result, so the store bore the
+  loss if the payment was fraudulent. This applies whether or not the new
+  setting is on. The session now fails before the capture, following PayPal's
+  recommended actions. From Spree 6.1 the attempt is kept as a failed payment:
+  `authentication_failed` when the buyer failed the check or the bank rejected
+  it, `authentication_required` when it wasn't finished or its result is
+  unknown. A payment PayPal made no check for is taken as before.
+
 ## 6.2.1
 
 ### Fixed

@@ -111,6 +111,7 @@ module Spree
       preference :enable_apple_pay, :boolean, default: true
       preference :enable_card_fields, :boolean, default: true
       preference :enable_express_checkout, :boolean, default: true
+      preference :always_request_3d_secure, :boolean, default: false
 
       validates :preferred_client_id, :preferred_client_secret, presence: true
 
@@ -232,6 +233,21 @@ module Spree
       #
       def express_checkout_enabled?
         preferred_enable_express_checkout
+      end
+
+      ##
+      # Whether a card session asks PayPal to have the buyer's bank confirm
+      # every card (3-D Secure). Off, PayPal asks only where the law requires
+      # it, which is its default. A check that failed stops the payment either
+      # way ({CardAuthentication}).
+      #
+      # The PayPal order is then made for a card; whether a wallet can pay for
+      # it is untested. A method that takes no cards asks for nothing.
+      #
+      # @return [TrueClass, FalseClass]
+      #
+      def always_request_3d_secure?
+        card_fields_enabled? && preferred_always_request_3d_secure
       end
 
       ##

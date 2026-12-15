@@ -445,6 +445,27 @@ RSpec.describe Spree::PaypalMerchant::OrderPresenter do
       end
     end
 
+    # PayPal reads the request for 3-D Secure on the card, and an order names one source.
+    context 'when every card has to be confirmed by its bank' do
+      subject { described_class.new(cart, always_request_3d_secure: true) }
+
+      let(:cart) { create(:cart_ready_for_delivery) }
+
+      it 'makes the order for a card, and asks for the check' do
+        expect(body.payment_source.as_json).to eq('card' => { 'attributes' => { 'verification' => { 'method' => 'SCA_ALWAYS' } } })
+      end
+
+      it 'still sends the storefront-collected address' do
+        expect(purchase_unit.shipping.address.address_line_1).to eq(cart.ship_address.address1)
+      end
+
+      it 'leaves an express order to the PayPal wallet' do
+        express = described_class.new(cart, express: true, always_request_3d_secure: true).to_json['body']
+
+        expect(express.payment_source.as_json.keys).to eq(['paypal'])
+      end
+    end
+
     context 'when the cart has no ship address' do
       before { allow(cart).to receive(:ship_address).and_return(nil) }
 
