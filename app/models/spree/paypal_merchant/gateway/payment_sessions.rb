@@ -708,8 +708,8 @@ module Spree
         # were sent, so an order nobody corrected is left alone.
         #
         # Only a card order is changed. In a PayPal wallet the buyer approved
-        # the address in PayPal's own window, and an express order's address is
-        # the buyer's choice there. An order made with no address gets none.
+        # the address in PayPal's own window. So did the buyer of an express order,
+        # even one paid by card there. An order made with no address gets none.
         #
         # The address is PayPal's record of the delivery, not a condition of
         # the payment, so a change PayPal refuses or never answers is logged
@@ -719,7 +719,7 @@ module Spree
         # @param paypal_order [Hash] its PayPal order, not captured yet, as JSON
         #
         def update_delivery_address(payment_session, paypal_order)
-          return unless paypal_order.dig('payment_source', 'card')
+          return if payment_session.express? || !paypal_order.dig('payment_source', 'card')
 
           delivery = paypal_order.dig('purchase_units', 0, 'shipping')
           return if delivery.blank? || delivery['address'].blank?

@@ -1035,6 +1035,24 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
         end
       end
 
+      # PayPal's popup takes cards too, and the address is the one the buyer
+      # gave PayPal, whatever paid for the order.
+      context 'when the buyer paid by card in an express popup' do
+        let(:address_at_paypal) { address_now.compact_blank.merge('address_line_1' => '1 Chosen Street') }
+
+        before do
+          payment_session.update!(external_data: payment_session.external_data.merge('express' => true))
+          allow(Spree::PaypalMerchant::ApplyExpressDetails).to receive(:new)
+            .and_return(instance_double(Spree::PaypalMerchant::ApplyExpressDetails, call: nil))
+        end
+
+        it 'leaves the address alone' do
+          complete
+
+          expect([patch_requests.size, payment_session.reload.status]).to eq([0, 'completed'])
+        end
+      end
+
       context "when PayPal's order has no delivery address" do
         before { approved_order['purchase_units'][0].delete('shipping') }
 
