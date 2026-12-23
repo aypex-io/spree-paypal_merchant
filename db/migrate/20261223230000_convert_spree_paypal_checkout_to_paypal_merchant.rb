@@ -37,8 +37,12 @@ class ConvertSpreePaypalCheckoutToPaypalMerchant < ActiveRecord::Migration[7.2]
             'then run the migrations again. Nothing was changed.'
     end
 
-    TYPES.each { |table, mapping| retype(table, mapping) }
-    carry_settings(ids)
+    # One transaction, also where migrations get none (MySQL), so a stop
+    # while carrying settings leaves every row on the old names to run again.
+    connection.transaction(requires_new: true) do
+      TYPES.each { |table, mapping| retype(table, mapping) }
+      carry_settings(ids)
+    end
   end
 
   # Nothing to undo. Two old names became one of this gem's, so a rollback
@@ -59,7 +63,7 @@ class ConvertSpreePaypalCheckoutToPaypalMerchant < ActiveRecord::Migration[7.2]
     return unless table_exists?(table) && column_exists?(table, :type)
 
     mapping.each do |from, to|
-      count = exec_update("UPDATE #{table} SET type = #{quote(to)} WHERE type = #{quote(from)}")
+      count = update("UPDATE #{table} SET type = #{quote(to)} WHERE type = #{quote(from)}")
       say "#{table}: #{count} #{from} → #{to}"
     end
   end
@@ -73,6 +77,7 @@ class ConvertSpreePaypalCheckoutToPaypalMerchant < ActiveRecord::Migration[7.2]
     Spree::PaymentMethod.unscoped.where(id: ids).find_each do |gateway|
       preferences = (gateway.preferences || {}).with_indifferent_access
       secrets = (gateway.secret_preferences || {}).with_indifferent_access
+      unreadable!(gateway) if secrets.any? && !secrets.key?(:client_id) && !secrets.key?(:client_secret)
       old_webhook = preferences.delete(:webhook_id)
 
       preferences[:client_id] = secrets[:client_id] if preferences[:client_id].blank? && secrets[:client_id].present?
@@ -81,5 +86,13 @@ class ConvertSpreePaypalCheckoutToPaypalMerchant < ActiveRecord::Migration[7.2]
       gateway.update_columns(preferences: preferences.to_hash) # rubocop:disable Rails/SkipsModelValidations
       say "spree_payment_methods: settings carried over for #{gateway.id}"
     end
+  end
+
+  # Secret settings that hold neither key were read without the app's
+  # encryption keys (or with the wrong ones): carrying them would leave the
+  # method with no client ID, and a second run would find nothing to convert.
+  def unreadable!(gateway)
+    raise "Can't read the secret settings of Spree's PayPal gem's payment method #{gateway.id}. " \
+          "Run the migrations with the app's Active Record encryption keys. Nothing was changed."
   end
 end

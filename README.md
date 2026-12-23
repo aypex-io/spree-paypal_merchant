@@ -352,17 +352,27 @@ gem's rows over to this gem, so the shop keeps its PayPal setup:
 - **The keys and test mode** carry over. Spree's gem keeps the client ID among
   the secret settings; it is copied to where this gem reads it.
 - **The webhook** Spree's gem registered becomes this gem's `webhook_secret`.
-  The webhook URL includes the payment method's id, which doesn't change, so
-  PayPal's webhook keeps working.
+  Its URL includes the payment method's id, which doesn't change, so PayPal
+  keeps sending to it. Spree's gem didn't subscribe it to
+  `PAYMENT.CAPTURE.REFUNDED` or `PAYMENT.CAPTURE.REVERSED`, and this gem
+  registers no webhook of its own. Add both events to the webhook in PayPal,
+  or refunds made in PayPal won't reach Spree (see the events under
+  [Installation](#installation)).
 - **Payment sources and payment sessions** become this gem's.
 - **Payments are not changed.** Rows are chosen by the old class names only,
   so nothing already on this gem's classes is touched, and nothing is deleted.
 
-The migration stops, changing nothing, if Spree's gem is still installed.
-Remove it first. Rolling back leaves the rows on this gem's classes: putting
-them back would also catch the shop's own rows.
+The migration stops, changing nothing, if Spree's gem is still installed
+(remove it first), or if it can't read that gem's secret settings (run it with
+the app's Active Record encryption keys). Rolling back leaves the rows on this
+gem's classes: putting them back would also catch the shop's own rows.
 
-Past payments refund through this gem. It reads the capture id Spree's gem
+Before you switch, capture or void any PayPal payment that is only
+authorized. Spree's gem can hold a payment without taking it, but this gem
+takes PayPal payments at checkout: it can't capture or void an authorization
+afterwards.
+
+Past captured payments refund through this gem. It reads the capture id Spree's gem
 recorded on the payment (`metadata['paypal_capture_id']`). For a payment from
 that gem's 5.x days, which kept the capture id as its response code, it reads
 the response code.

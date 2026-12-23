@@ -9,8 +9,12 @@ RSpec.describe ConvertSpreePaypalCheckoutToPaypalMerchant do
   let(:store) { create(:store) }
   let(:order) { create(:order_with_line_items, store: store) }
 
+  # Reads after it come from the database, not the query cache: the suite
+  # runs with the cache on, and not every write a migration makes clears it.
   def migrate(direction = :up)
     ActiveRecord::Migration.suppress_messages { described_class.new.migrate(direction) }
+  ensure
+    ActiveRecord::Base.connection.clear_query_cache
   end
 
   def type_of(model, id)
@@ -105,6 +109,18 @@ RSpec.describe ConvertSpreePaypalCheckoutToPaypalMerchant do
     gateway = converted(id)
     expect([gateway.class, gateway.preferred_client_id.presence, gateway.preferred_webhook_secret.presence])
       .to eq([Spree::PaypalMerchant::Gateway, nil, nil])
+  end
+
+  # What a process without the app's encryption keys reads from the secret
+  # settings: the stored envelope, not the settings.
+  it "stops, changing nothing, when Spree's gem's secret settings can't be read" do
+    id = old_gateway(secret_preferences: nil)
+    ActiveRecord::Base.connection.execute(<<~SQL.squish)
+      UPDATE spree_payment_methods SET secret_preferences = '{"p":"c2VjcmV0","h":{"iv":"aXY="}}' WHERE id = #{id}
+    SQL
+
+    expect { migrate }.to raise_error(/secret settings/i)
+    expect(type_of(Spree::PaymentMethod, id)).to eq('SpreePaypalCheckout::Gateway')
   end
 
   context 'when Spree’s gem left a deleted method last in the store’s list' do

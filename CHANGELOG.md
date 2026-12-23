@@ -12,8 +12,9 @@
   registered. Before, the leftover rows stopped the store adding any payment
   method: Spree loads every method in a store's list to add one, and Rails
   can't load a row whose class is gone. Payments, and rows already on this
-  gem's classes, are not changed, and nothing is deleted. The migration stops
-  if Spree's gem is still installed, and rolling it back does nothing. See
+  gem's classes, are not changed, and nothing is deleted. The migration stops,
+  changing nothing, if Spree's gem is still installed or its secret settings
+  can't be read, and rolling it back does nothing. See
   [Switching from Spree's PayPal gem](README.md#switching-from-sprees-paypal-gem).
 
 ## 6.3.0
