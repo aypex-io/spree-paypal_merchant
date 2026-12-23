@@ -333,6 +333,44 @@ Three things to know before you cut over:
    id is now keyed by the cart's (or order's) prefixed id instead of the order
    number. Such a source isn't reused, and a new one is created.
 
+## Switching from Spree's PayPal gem
+
+To replace Spree's own PayPal gem (`spree_paypal_checkout`) with this one:
+
+1. In the Gemfile, remove `spree_paypal_checkout` and add `spree-paypal_merchant`.
+2. Run `bundle install`.
+3. Run `bin/rails g spree:paypal_merchant:install`, which copies this gem's migrations.
+4. Run `bin/rails db:migrate`.
+
+The migration `ConvertSpreePaypalCheckoutToPaypalMerchant` moves the old
+gem's rows over to this gem, so the shop keeps its PayPal setup:
+
+- **The PayPal payment method** becomes this gem's gateway, with the same id.
+  Deleted ones are converted too. Spree loads every method in a store's list,
+  deleted ones included, to add a new one, so a leftover old row would stop
+  the store adding any payment method.
+- **The keys and test mode** carry over. Spree's gem keeps the client ID among
+  the secret settings; it is copied to where this gem reads it.
+- **The webhook** Spree's gem registered becomes this gem's `webhook_secret`.
+  The webhook URL includes the payment method's id, which doesn't change, so
+  PayPal's webhook keeps working.
+- **Payment sources and payment sessions** become this gem's.
+- **Payments are not changed.** Rows are chosen by the old class names only,
+  so nothing already on this gem's classes is touched, and nothing is deleted.
+
+The migration stops, changing nothing, if Spree's gem is still installed.
+Remove it first. Rolling back leaves the rows on this gem's classes: putting
+them back would also catch the shop's own rows.
+
+Past payments refund through this gem. It reads the capture id Spree's gem
+recorded on the payment (`metadata['paypal_capture_id']`). For a payment from
+that gem's 5.x days, which kept the capture id as its response code, it reads
+the response code.
+
+Card Fields and Apple Pay are on by default here, and Spree's gem has
+neither. Turn `enable_card_fields` and `enable_apple_pay` off if another
+method already takes cards.
+
 ## Logging
 
 The PayPal SDK logs one line per request and one per response: the method, URL,
