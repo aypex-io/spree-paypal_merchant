@@ -1,5 +1,22 @@
 # Changelog
 
+## 6.4.0
+
+### Added
+
+- Switching from Spree's own PayPal gem (`spree_paypal_checkout`) takes no
+  hand-written migration. The new `ConvertSpreePaypalCheckoutToPaypalMerchant`
+  migration, copied by the install generator, moves that gem's payment
+  methods (deleted ones too), payment sources and payment sessions onto this
+  gem's classes. It also carries over the client ID and the webhook that gem
+  registered. Before, the leftover rows stopped the store adding any payment
+  method: Spree loads every method in a store's list to add one, and Rails
+  can't load a row whose class is gone. Payments, and rows already on this
+  gem's classes, are not changed, and nothing is deleted. The migration stops,
+  changing nothing, if Spree's gem is still installed or its secret settings
+  can't be read, and rolling it back does nothing. See
+  [Switching from Spree's PayPal gem](README.md#switching-from-sprees-paypal-gem).
+
 ## 6.3.0
 
 ### Added
