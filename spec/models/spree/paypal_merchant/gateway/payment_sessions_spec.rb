@@ -131,7 +131,16 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       gateway.create_payment_session(order: cart)
 
       expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new)
-        .with(cart, amount: cart.total_minus_store_credits, express: false, no_shipping: false, always_request_3d_secure: false)
+        .with(cart, amount: cart.total_minus_store_credits, express: false, no_shipping: false, always_request_3d_secure: false,
+                    statement_name: nil)
+    end
+
+    it "sends the store's name for the buyer's card statement when the store turned it on" do
+      gateway.preferred_store_name_on_statements = true
+      gateway.create_payment_session(order: cart)
+
+      expect(Spree::PaypalMerchant::OrderPresenter).to have_received(:new)
+        .with(cart, hash_including(statement_name: cart.store.name))
     end
 
     it 'keeps the keys the storefront reads in external_data' do

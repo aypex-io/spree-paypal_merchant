@@ -94,6 +94,10 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
     end
   end
 
+  it "leaves the PayPal account's name on card statements unless the store turns its own on" do
+    expect(gateway.preferred_store_name_on_statements).to be(false)
+  end
+
   it 'has no 5.x checkout flow' do
     own_methods = described_class.instance_methods(false) + described_class.private_instance_methods(false)
 

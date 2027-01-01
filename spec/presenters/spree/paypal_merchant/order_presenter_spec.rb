@@ -45,6 +45,44 @@ RSpec.describe Spree::PaypalMerchant::OrderPresenter do
     end
   end
 
+  context 'statement_name' do
+    def sent(name)
+      described_class.new(cart, statement_name: name).to_json['body'].purchase_units[0].as_json['soft_descriptor']
+    end
+
+    it "is left out when none is given, so PayPal uses the account's" do
+      expect(purchase_unit.as_json).not_to have_key('soft_descriptor')
+    end
+
+    it 'is sent as it is when PayPal can show all of it' do
+      expect(sent('A.B. Store-2')).to eq('A.B. Store-2')
+    end
+
+    it 'loses its accents, which PayPal would show as an X' do
+      expect(sent('Café Zoë')).to eq('Cafe Zoe')
+    end
+
+    it 'loses what PayPal does not support' do
+      expect(sent("Ann's Tea & Co. (UK)")).to eq('Anns Tea Co. UK')
+    end
+
+    it 'is cut to 22 characters, without a space left at the end' do
+      expect(sent('The Extraordinary Long Store')).to eq('The Extraordinary Long')
+      expect(sent('The Extraordinary Lon Store')).to eq('The Extraordinary Lon')
+    end
+
+    it 'is left out when nothing in it can be shown' do
+      expect(sent('日本')).to be_nil
+      expect(sent(' - ')).to be_nil
+    end
+
+    it 'is sent for an express order too' do
+      express = described_class.new(cart, express: true, statement_name: 'Store').to_json['body']
+
+      expect(express.purchase_units[0].soft_descriptor).to eq('Store')
+    end
+  end
+
   context 'breakdown' do
     let(:cart) { create(:cart_ready_for_delivery) }
 
