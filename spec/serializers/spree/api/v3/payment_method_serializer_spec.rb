@@ -17,6 +17,6 @@ RSpec.describe Spree::Api::V3::PaymentMethodSerializer do
     payload = described_class.new(gateway).to_h
     prefs = (payload[:public_preferences] || payload['public_preferences']).stringify_keys
     expect(prefs).to include('client_id' => gateway.preferred_client_id, 'enable_express_checkout' => true)
-    expect(prefs.keys).not_to include('client_secret', 'webhook_secret')
+    expect(prefs.keys).not_to include('client_secret', 'webhook_secret', 'secret_key', 'webhook_id')
   end
 end

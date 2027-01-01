@@ -104,9 +104,21 @@ module Spree
       #
       self.accepts_money_amounts = true
 
+      ##
+      # Settings renamed in 6.6.0 to what PayPal calls them, and the name each
+      # one had. Spree's dashboard labels a setting by its name alone, and its
+      # wording for +webhook_secret+ is about another company's webhook.
+      #
+      # The value stays saved under the old name ({#stored_preference}), so a
+      # store needs no migration, and can go back to an earlier version.
+      #
+      RENAMED_PREFERENCES = { secret_key: :client_secret, webhook_id: :webhook_secret }.freeze
+
       preference :client_id, :string
-      preference :client_secret, :password
-      preference :webhook_secret, :string
+      preference :secret_key, :password
+      preference :webhook_id, :string
+      preference :client_secret, :password, deprecated: 'Use `secret_key`.'
+      preference :webhook_secret, :string, deprecated: 'Use `webhook_id`.'
       preference :test_mode, :boolean, default: true
       preference :enable_apple_pay, :boolean, default: true
       preference :enable_card_fields, :boolean, default: true
@@ -114,7 +126,7 @@ module Spree
       preference :always_request_3d_secure, :boolean, default: false
       preference :store_name_on_statements, :boolean, default: false
 
-      validates :preferred_client_id, :preferred_client_secret, presence: true
+      validates :preferred_client_id, :preferred_secret_key, presence: true
 
       ##
       # PayPal's mark (a square SVG, as PayPal publishes it), shipped with the
@@ -306,7 +318,7 @@ module Spree
         @client ||= PaypalServerSdk::Client.new(
           client_credentials_auth_credentials: PaypalServerSdk::ClientCredentialsAuthCredentials.new(
             o_auth_client_id: preferred_client_id,
-            o_auth_client_secret: preferred_client_secret
+            o_auth_client_secret: preferred_secret_key
           ),
           environment: preferred_test_mode ? PaypalServerSdk::Environment::SANDBOX : PaypalServerSdk::Environment::PRODUCTION,
           timeout: REQUEST_TIMEOUT,
@@ -518,6 +530,23 @@ module Spree
         success(nil, {})
       end
 
+      ##
+      # Reads a renamed setting from where it is saved: under its old name. It
+      # is under the new one only when a whole +preferences+ hash was given
+      # with it, which skips {#write_preference}. The old name wins, because
+      # Spree's own PayPal gem left a +webhook_id+ behind in some stores.
+      #
+      # @param name [Symbol, String]
+      # @return [Object] the saved value, or the block's when there is none
+      #
+      def stored_preference(name, &)
+        old_name = RENAMED_PREFERENCES[name.to_sym]
+        return super unless old_name
+
+        value = super(old_name) { nil }
+        value.nil? ? super : value
+      end
+
       protected
 
       def public_preference_keys
@@ -525,6 +554,17 @@ module Spree
       end
 
       private
+
+      # Saves a renamed setting under its old name, and drops a value under the
+      # new one, which would show again once this one is cleared.
+      def write_preference(name, value)
+        old_name = RENAMED_PREFERENCES[name.to_sym]
+        return super unless old_name
+
+        super(old_name, value)
+        columns = [preferences, secret_preferences]
+        super(name, nil) if columns.any? { |column| column && !column.with_indifferent_access[name].nil? }
+      end
 
       # Turns a PayPal failure into the GatewayError Spree reports to the buyer.
       # Used by session creation and capture; refunds report failures as

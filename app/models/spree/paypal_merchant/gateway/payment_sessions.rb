@@ -870,11 +870,11 @@ module Spree
         end
 
         def verify_webhook_signature!(raw_body, headers)
-          if preferred_webhook_secret.blank?
+          if preferred_webhook_id.blank?
             return if Rails.env.local?
 
             raise Spree::PaymentMethod::WebhookSignatureError,
-                  'PayPal webhook_secret is not configured'
+                  'PayPal webhook ID is not configured'
           end
 
           transmission_id = headers['HTTP_PAYPAL_TRANSMISSION_ID'] || headers['PAYPAL-TRANSMISSION-ID']
@@ -895,7 +895,7 @@ module Spree
             transmission_id: transmission_id,
             transmission_sig: transmission_sig,
             transmission_time: transmission_time,
-            webhook_id: preferred_webhook_secret,
+            webhook_id: preferred_webhook_id,
             webhook_event: JSON.parse(raw_body)
           }
 
@@ -929,7 +929,7 @@ module Spree
           http.open_timeout = 5
           http.read_timeout = 10
           request = Net::HTTP::Post.new(uri.path, { 'Content-Type' => 'application/x-www-form-urlencoded' })
-          request.basic_auth(preferred_client_id, preferred_client_secret)
+          request.basic_auth(preferred_client_id, preferred_secret_key)
           request.body = 'grant_type=client_credentials'
 
           response = http.request(request)
