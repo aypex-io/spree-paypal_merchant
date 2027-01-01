@@ -73,8 +73,8 @@ the webhook address and events, and testing in the sandbox. The card's
 
 | Preference | Purpose |
 |---|---|
-| `client_id` / `client_secret` | REST app credentials from the PayPal Developer Dashboard. `client_id` is public and sent to storefronts with the payment method; `client_secret` never is |
-| `webhook_secret` | PayPal webhook ID (used as the verify-webhook `webhook_id`) |
+| `client_id` / `secret_key` | REST app credentials from the PayPal Developer Dashboard. `client_id` is public and sent to storefronts with the payment method; `secret_key` never is. Before 6.6.0 it was `client_secret` |
+| `webhook_id` | The ID PayPal gives the webhook, which the gem checks each call against. Before 6.6.0 it was `webhook_secret` |
 | `test_mode` | Sandbox vs live |
 | `enable_apple_pay` | Offer Apple Pay on the storefront (default on) |
 | `enable_card_fields` | Offer Card Fields on the storefront (default on) |
@@ -368,7 +368,7 @@ gem's rows over to this gem, so the shop keeps its PayPal setup:
   the store adding any payment method.
 - **The keys and test mode** carry over. Spree's gem keeps the client ID among
   the secret settings; it is copied to where this gem reads it.
-- **The webhook** Spree's gem registered becomes this gem's `webhook_secret`.
+- **The webhook** Spree's gem registered becomes this gem's `webhook_id`.
   Its URL includes the payment method's id, which doesn't change, so PayPal
   keeps sending to it. Spree's gem didn't subscribe it to
   `PAYMENT.CAPTURE.REFUNDED` or `PAYMENT.CAPTURE.REVERSED`, and this gem

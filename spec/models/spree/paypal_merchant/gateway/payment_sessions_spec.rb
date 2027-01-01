@@ -1754,7 +1754,7 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
 
     before { payment_session }
 
-    context 'when webhook_secret is blank outside a local env' do
+    context 'when the webhook ID is blank outside a local env' do
       before do
         gateway.update!(preferences: gateway.preferences.merge(webhook_secret: nil))
         allow(Rails.env).to receive(:local?).and_return(false)
@@ -1763,11 +1763,11 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       it 'raises WebhookSignatureError' do
         expect do
           gateway.parse_webhook_event(raw_body, {})
-        end.to raise_error(Spree::PaymentMethod::WebhookSignatureError, /webhook_secret is not configured/)
+        end.to raise_error(Spree::PaymentMethod::WebhookSignatureError, /webhook ID is not configured/)
       end
     end
 
-    context 'when webhook_secret is configured' do
+    context 'when the webhook ID is configured' do
       before { gateway.update!(preferences: gateway.preferences.merge(webhook_secret: 'WH-123')) }
 
       it 'raises when transmission headers are missing' do
@@ -1829,7 +1829,7 @@ RSpec.describe Spree::PaypalMerchant::Gateway::PaymentSessions do
       end
     end
 
-    context 'when webhook_secret is blank in a local env' do
+    context 'when the webhook ID is blank in a local env' do
       before { gateway.update!(preferences: gateway.preferences.merge(webhook_secret: nil)) }
 
       # Whatever lands in metadata is merged into a payment's own, so it names the event, not the payload.

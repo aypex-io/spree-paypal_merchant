@@ -56,8 +56,8 @@ credentials came from.
    | **Description** | Optional. Some storefronts show it to buyers under the payment option, so write it for them. |
    | **When to charge customers** | Leave it on **Use the store setting**. PayPal always takes the payment at checkout, and Spree refuses **On dispatch** or **Manual** for PayPal. |
    | **Client Id** | The Client ID from step 1. |
-   | **Client Secret** | The Secret from step 1. |
-   | **Webhook signing secret** | Leave it empty for now. You fill it in at [step 4](#4-paste-the-webhook-id-into-spree). |
+   | **Secret Key** | The Secret from step 1. |
+   | **Webhook Id** | Leave it empty for now. You fill it in at [step 4](#4-paste-the-webhook-id-into-spree). |
    | **Test Mode** | On for Sandbox credentials, off for Live. |
    | **Enable Apple Pay** | Offers Apple Pay at checkout. Needs [Apple Pay](#apple-pay) set up in PayPal. |
    | **Enable Card Fields** | Offers card payments at checkout. Needs **Advanced Credit and Debit Card Payments** from step 1. |
@@ -138,11 +138,10 @@ this address (see [troubleshooting](#paypal-cant-reach-your-store)).
 ## 4. Paste the Webhook ID into Spree
 
 1. Back on **Settings → Integrations**, choose **Configure** on the PayPal card.
-2. Paste the Webhook ID into **Webhook signing secret**.
+2. Paste the Webhook ID into **Webhook Id**.
 
-   The help text under that field mentions EasyPost. It's shared with another
-   integration, so ignore it: for PayPal, this field holds the **Webhook ID**.
-   Spree uses it to ask PayPal whether each delivery really came from PayPal,
+   Before version 6.6.0 the field is called **Webhook signing secret** and
+   mentions EasyPost. It still takes PayPal's Webhook ID. Spree uses it to ask PayPal whether each delivery really came from PayPal,
    and turns away any that didn't.
 3. Save, and check the card's switch is on and shows **Active**.
 

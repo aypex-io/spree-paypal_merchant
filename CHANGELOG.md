@@ -1,5 +1,18 @@
 # Changelog
 
+## 6.6.0
+
+### Changed
+
+- Two settings have PayPal's own names, so the dashboard labels them as PayPal
+  does: `client_secret` is now `secret_key` (**Secret Key**) and
+  `webhook_secret` is now `webhook_id` (**Webhook Id**). The dashboard labels a
+  setting by its name alone, and under the old name the webhook ID was called a
+  signing secret and described as EasyPost's. Nothing to do when upgrading:
+  saved values stay where they are, and going back to 6.5.0 works. In code and
+  over the API, writing the old names still works, with a deprecation warning.
+  The Admin API now returns only the new names.
+
 ## 6.5.0
 
 ### Added

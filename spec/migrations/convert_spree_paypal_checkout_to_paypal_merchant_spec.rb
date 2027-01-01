@@ -69,7 +69,7 @@ RSpec.describe ConvertSpreePaypalCheckoutToPaypalMerchant do
       migrate
 
       gateway = converted(gateway_id)
-      expect([gateway.preferred_client_id, gateway.preferred_client_secret, gateway.preferred_test_mode])
+      expect([gateway.preferred_client_id, gateway.preferred_secret_key, gateway.preferred_test_mode])
         .to eq(['CLIENT-1', 'SECRET-1', true])
     end
 
@@ -77,7 +77,7 @@ RSpec.describe ConvertSpreePaypalCheckoutToPaypalMerchant do
       migrate
 
       gateway = converted(gateway_id)
-      expect([gateway.preferred_webhook_secret, gateway.preferences.key?(:webhook_id)]).to eq(['WEBHOOK-1', false])
+      expect([gateway.preferred_webhook_id, gateway.preferences[:webhook_id]]).to eq(['WEBHOOK-1', nil])
     end
 
     it 'leaves the payment exactly as it was' do
@@ -99,7 +99,7 @@ RSpec.describe ConvertSpreePaypalCheckoutToPaypalMerchant do
     migrate
 
     gateway = converted(id)
-    expect([gateway.preferred_client_id, gateway.preferred_webhook_secret]).to eq(%w[OURS OURS-WH])
+    expect([gateway.preferred_client_id, gateway.preferred_webhook_id]).to eq(%w[OURS OURS-WH])
   end
 
   it 'converts a gateway with no secret settings and no webhook' do
@@ -107,7 +107,7 @@ RSpec.describe ConvertSpreePaypalCheckoutToPaypalMerchant do
     migrate
 
     gateway = converted(id)
-    expect([gateway.class, gateway.preferred_client_id.presence, gateway.preferred_webhook_secret.presence])
+    expect([gateway.class, gateway.preferred_client_id.presence, gateway.preferred_webhook_id.presence])
       .to eq([Spree::PaypalMerchant::Gateway, nil, nil])
   end
 

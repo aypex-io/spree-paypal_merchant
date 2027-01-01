@@ -12,8 +12,8 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
       expect(gateway).not_to be_valid
     end
 
-    it 'requires client_secret' do
-      gateway.preferred_client_secret = nil
+    it 'requires secret_key' do
+      gateway.preferred_secret_key = nil
       expect(gateway).not_to be_valid
     end
   end
@@ -91,6 +91,82 @@ RSpec.describe Spree::PaypalMerchant::Gateway do
 
     it 'is kept from the storefront, which has nothing to do for it' do
       expect(gateway.public_preferences.keys.map(&:to_s)).not_to include('always_request_3d_secure')
+    end
+  end
+
+  # The dashboard labels a setting by its name alone, and Spree's wording for
+  # `webhook_secret` is about another company's webhook.
+  describe 'the secret key and the webhook ID, once client_secret and webhook_secret' do
+    let(:stored) { gateway.reload.then { |g| [g.secret_preferences['client_secret'], g.preferences['webhook_secret']] } }
+
+    it 'are the names the dashboard shows' do
+      expect(described_class.preference_schema.pluck(:key)).to include(:secret_key, :webhook_id)
+      expect(described_class.preference_schema.pluck(:key)).not_to include(:client_secret, :webhook_secret)
+    end
+
+    it 'read what was saved under the old names' do
+      gateway.update!(preferences: { client_id: 'C', client_secret: 'OLD-SECRET', webhook_secret: 'OLD-WH' })
+
+      saved = described_class.find(gateway.id)
+      expect([saved.preferred_secret_key, saved.preferred_webhook_id]).to eq(%w[OLD-SECRET OLD-WH])
+    end
+
+    it 'are sent to the dashboard with what was saved under the old names, the secret masked' do
+      gateway.update!(preferences: { client_id: 'C', client_secret: 'OLD-SECRET', webhook_secret: 'OLD-WH' })
+
+      sent = Spree::Preferences::Masking.serialize(described_class.find(gateway.id))
+      expect(sent['webhook_id']).to eq('OLD-WH')
+      expect(sent['secret_key']).to match(/\A•+CRET\z/)
+    end
+
+    it 'are saved where the version before reads them, so going back to it works' do
+      gateway.update!(preferred_secret_key: 'NEW-SECRET', preferred_webhook_id: 'NEW-WH')
+
+      expect(stored).to eq(%w[NEW-SECRET NEW-WH])
+    end
+
+    it 'are saved from the dashboard, keeping a secret that comes back masked' do
+      gateway.update!(preferred_secret_key: 'FIRST-SECRET')
+      gateway.assign_preferences({ 'secret_key' => '••••••••CRET', 'webhook_id' => 'NEW-WH' })
+      gateway.save!
+
+      expect(stored).to eq(%w[FIRST-SECRET NEW-WH])
+    end
+
+    it 'can be given in the preferences of a new method' do
+      made = create(:paypal_merchant_gateway, preferences: { client_id: 'C', secret_key: 'S', webhook_id: 'WH' })
+
+      saved = described_class.find(made.id)
+      expect([saved.preferred_secret_key, saved.preferred_webhook_id]).to eq(%w[S WH])
+    end
+
+    it "ignore a webhook ID that Spree's own gem left behind, when the store has saved its own" do
+      gateway.update!(preferences: gateway.preferences.merge(webhook_id: 'LEFTOVER', webhook_secret: 'OURS'))
+
+      expect(described_class.find(gateway.id).preferred_webhook_id).to eq('OURS')
+    end
+
+    it 'can be cleared, however they were saved' do
+      made = create(:paypal_merchant_gateway, preferences: { client_id: 'C', secret_key: 'S', webhook_id: 'WH' })
+      made.update!(preferred_webhook_id: nil)
+      gateway.update!(preferred_webhook_id: 'WH')
+      gateway.update!(preferred_webhook_id: nil)
+
+      expect([made, gateway].map { |g| described_class.find(g.id).preferred_webhook_id }).to all(be_blank)
+    end
+
+    it 'still answer to the old names in code' do
+      Spree::Deprecation.silence { gateway.update!(preferred_client_secret: 'S2', preferred_webhook_secret: 'WH2') }
+
+      saved = described_class.find(gateway.id)
+      expect([saved.preferred_secret_key, saved.preferred_webhook_id]).to eq(%w[S2 WH2])
+      expect([saved.preferred_client_secret, saved.preferred_webhook_secret]).to eq(%w[S2 WH2])
+    end
+
+    it 'keep the secret out of the plain preferences' do
+      made = create(:paypal_merchant_gateway, preferences: { client_id: 'C', secret_key: 'HIDDEN' })
+
+      expect(made.reload.preferences.to_json).not_to include('HIDDEN')
     end
   end
 
