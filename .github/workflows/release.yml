@@ -33,7 +33,9 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ruby
+          # The newest Ruby the tests run on. The newest Ruby of all may not build
+          # every gem yet: 4.1.0 couldn't build mrml, which Spree needs.
+          ruby-version: '4.0'
           bundler-cache: true
 
       # rubygems/release-gem preloads a RubyGems patch (RUBYOPT -r) that
