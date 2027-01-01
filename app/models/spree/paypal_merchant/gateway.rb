@@ -112,6 +112,7 @@ module Spree
       preference :enable_card_fields, :boolean, default: true
       preference :enable_express_checkout, :boolean, default: true
       preference :always_request_3d_secure, :boolean, default: false
+      preference :store_name_on_statements, :boolean, default: false
 
       validates :preferred_client_id, :preferred_client_secret, presence: true
 

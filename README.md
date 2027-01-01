@@ -79,6 +79,7 @@ the webhook address and events, and testing in the sandbox. The card's
 | `enable_apple_pay` | Offer Apple Pay on the storefront (default on) |
 | `enable_card_fields` | Offer Card Fields on the storefront (default on) |
 | `always_request_3d_secure` | Have the buyer's bank confirm every card (default off). See [3-D Secure](#3-d-secure) |
+| `store_name_on_statements` | Put the store's name on card statements instead of the PayPal account's (default off). See [The name on card statements](#the-name-on-card-statements) |
 | `enable_express_checkout` | Offer PayPal express checkout (PayPal's button on the cart) on the storefront (default on). A storefront switch only: the gem exposes it but does not enforce it |
 
 Webhook URL is the standard Spree v3 payments webhook. PayPal only accepts an
@@ -222,6 +223,22 @@ nothing to build.
   them in the sandbox first if your storefront offers them on a normal session.
   The setting doesn't reach [express sessions](#express-checkout), whose orders
   are made for the PayPal wallet. A failed check is refused there too.
+
+## The name on card statements
+
+By default PayPal puts the name set in the PayPal account on the buyer's card
+statement. Stores that share one account then all show the same name, which
+their buyers may not recognise. Turn on `store_name_on_statements` to send the
+Spree store's name with each payment instead.
+
+- **Cards and Apple Pay** show the store's name alone, up to 22 characters.
+- **Payments from a PayPal account** start with PayPal's own prefix and the
+  account's name, and all of it has to fit in 22 characters. The store's name
+  gets what is left, which may be nothing. Shorten the account's name in PayPal
+  to make room.
+- PayPal shows the name in capitals and supports letters, digits, spaces,
+  periods and dashes. The gem drops accents and leaves out anything else. A name
+  with no such letter or digit isn't sent, and PayPal uses the account's.
 
 ## Apple Pay
 

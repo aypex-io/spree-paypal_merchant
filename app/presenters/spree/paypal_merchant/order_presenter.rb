@@ -29,6 +29,7 @@ module Spree
       PAYPAL_ITEM_NAME_MAX_LENGTH = 127
       PAYPAL_SHIPPING_LABEL_MAX_LENGTH = 127
       PAYPAL_SHIPPING_OPTIONS_MAX = 10
+      PAYPAL_STATEMENT_NAME_MAX_LENGTH = 22
       ADDRESS_FIELDS = %w[address_line_1 address_line_2 admin_area_2 admin_area_1 postal_code country_code].freeze
       BREAKDOWN_FIELDS = %i[item_total shipping handling tax_total shipping_discount discount].freeze
 
@@ -44,13 +45,18 @@ module Spree
       #   PayPal asks for no address and offers no delivery
       # @param always_request_3d_secure [Boolean] have the buyer's bank confirm
       #   the card, whatever the law asks for. Ignored for an express order.
+      # @param statement_name [String, NilClass] the name for the buyer's card
+      #   statement, sent as far as PayPal can show it ({#soft_descriptor}).
+      #   Without one PayPal uses the PayPal account's.
       #
-      def initialize(owner, amount: nil, express: false, no_shipping: false, always_request_3d_secure: false)
+      def initialize(owner, amount: nil, express: false, no_shipping: false, always_request_3d_secure: false,
+                     statement_name: nil)
         @owner = owner
         @amount = amount
         @express = express
         @no_shipping = no_shipping
         @always_request_3d_secure = always_request_3d_secure
+        @statement_name = statement_name
       end
 
       attr_reader :owner
@@ -147,8 +153,21 @@ module Spree
         args = { amount: purchase_amount }
         args[:items] = items unless amount_alone?
         args[:shipping] = shipping_details if shipping_details
+        args[:soft_descriptor] = soft_descriptor if soft_descriptor
 
         PaypalServerSdk::PurchaseUnitRequest.new(**args)
+      end
+
+      # The statement name in the characters PayPal supports (letters, digits,
+      # spaces, periods, dashes), cut to its limit. PayPal takes others but
+      # shows an accented letter as an X, so an accent is dropped here. nil when
+      # no letter or digit is left.
+      def soft_descriptor
+        return @soft_descriptor if defined?(@soft_descriptor)
+
+        plain = ActiveSupport::Inflector.transliterate(@statement_name.to_s, '')
+        shown = plain.delete("'").gsub(/[^A-Za-z0-9 .-]/, ' ').squish
+        @soft_descriptor = (shown[0...PAYPAL_STATEMENT_NAME_MAX_LENGTH].strip if shown.match?(/[A-Za-z0-9]/))
       end
 
       def currency_code

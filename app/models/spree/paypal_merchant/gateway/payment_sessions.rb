@@ -180,7 +180,8 @@ module Spree
             retire_open_sessions(owner)
 
             order_presenter = OrderPresenter.new(owner, amount: total, express: express, no_shipping: no_shipping,
-                                                        always_request_3d_secure: always_request_3d_secure?)
+                                                        always_request_3d_secure: always_request_3d_secure?,
+                                                        statement_name: (owner.store&.name if preferred_store_name_on_statements))
             paypal_response = client.orders.create_order(order_presenter.to_json)
 
             session_data = paypal_response.data.as_json

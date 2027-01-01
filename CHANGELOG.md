@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.5.0
+
+### Added
+
+- `store_name_on_statements` (default off): a buyer's card statement shows the
+  store's name instead of the PayPal account's, so stores that share one PayPal
+  account can each show their own. It is complete for cards and Apple Pay. For a
+  payment from a PayPal account, PayPal puts its own prefix and the account's
+  name first, and the store's name only gets what is left of 22 characters. See
+  [The name on card statements](README.md#the-name-on-card-statements).
+
 ## 6.4.0
 
 ### Added

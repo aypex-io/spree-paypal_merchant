@@ -63,3 +63,7 @@ Style/StringLiterals:
 
 Style/HashSyntax:
   EnforcedShorthandSyntax: either
+
+# Keyword arguments name themselves at the call, so they don't count.
+Metrics/ParameterLists:
+  CountKeywordArgs: false
